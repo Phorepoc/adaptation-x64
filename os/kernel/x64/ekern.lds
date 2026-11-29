@@ -26,6 +26,7 @@ SECTIONS
 		*boot.o(.text .text.* .rodata .rodata.* .data .data.*)
 		*xboot.o(.text .text.* .rodata .rodata.* .data .data.*)
 		*p64loader.o(.text .text.* .rodata .rodata.* .data .data.*)	/* PHOREPOC x64 LP64: ROM v64 runs in the bootstrap */
+		*(.boot.hook)		/* board code the bootstrap calls before the kernel is mapped (Lp64BuiltinDevice) */
 		} >LOW
 	.boot.bss (NOLOAD) :
 		{

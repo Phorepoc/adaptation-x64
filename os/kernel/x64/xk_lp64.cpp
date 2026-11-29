@@ -50,16 +50,16 @@ void X64StartPower()				{ Skipped("power"); }
 // kernel-lp64's ROM builder (p64rom.inc): the factory of a built-in device (a kind-3 ROM entry), by the ids the
 // 32-bit x86 ROM uses (the pdk's make_phorepoc_rom.sh --builtin-device): 3 = esoundsc.ldd, 4 = soundsc.pdd
 // (xk_sound.cpp), 9 = surfacemanagerdriver.ldd when the surface manager is linked in.
+// The ROM builder runs in the bootstrap, identity-mapped, before the kernel's own addresses are: this function is
+// linked into the bootstrap (.boot.hook, ekern.lds) and only returns the factories' kernel addresses (-mcmodel=large
+// immediates; an if chain, as a switch's jump table would sit in the kernel's .rodata).
 extern "C" DLogicalDevice* X64CreateLdd_soundsc() __attribute__((weak));
 extern "C" DPhysicalDevice* X64CreatePdd_sound() __attribute__((weak));
 DLogicalDevice* CreateLogicalDevice_surfmgr() __attribute__((weak));
-extern "C" TLinAddr Lp64BuiltinDevice(TUint32 aId)
+extern "C" __attribute__((section(".boot.hook"), noinline)) TLinAddr Lp64BuiltinDevice(TUint32 aId)
 	{
-	switch (aId)
-		{
-	case 3: return (TLinAddr)&X64CreateLdd_soundsc;
-	case 4: return (TLinAddr)&X64CreatePdd_sound;
-	case 9: return (TLinAddr)&CreateLogicalDevice_surfmgr;
-	default: return 0;
-		}
+	if (aId == 3) return (TLinAddr)&X64CreateLdd_soundsc;
+	if (aId == 4) return (TLinAddr)&X64CreatePdd_sound;
+	if (aId == 9) return (TLinAddr)&CreateLogicalDevice_surfmgr;
+	return 0;
 	}

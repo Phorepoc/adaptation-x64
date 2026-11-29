@@ -1,8 +1,8 @@
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 // xe_exctrap_asm.h -- the register save/resume sequences behind TExcTrap / TPagingExcTrap
-// (Intel syntax). In a header so the hosted run-test exctrap_test.c exercises the EXACT
-// instruction sequences the kernel uses. rdi = trap object (iState at offset 0), esi = result.
+// (Intel syntax), shared by the kernel's trap code (xe_kernel.cpp).
+// rdi = trap object (iState at offset 0), esi = result.
 #ifndef XE_EXCTRAP_ASM_H
 #define XE_EXCTRAP_ASM_H
 

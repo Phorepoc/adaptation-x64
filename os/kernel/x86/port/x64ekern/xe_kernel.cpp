@@ -1,3 +1,4 @@
+// Portions Copyright (c) Nokia Corporation and/or its subsidiary(-ies)
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 // xe_kernel.cpp -- Phorepoc amd64/x32: the kernel-level (ekern) arch backend. amd64 siblings of
@@ -177,7 +178,7 @@ void X64_ExcTrapLeave(TExcTrap* aTrap)
 	}
 }
 
-#include "xe_exctrap_asm.h"		// X64_SAVE_NONVOLATILE / X64_RESUME_NONVOLATILE (run-tested: exctrap_test.c)
+#include "xe_exctrap_asm.h"		// X64_SAVE_NONVOLATILE / X64_RESUME_NONVOLATILE
 
 EXPORT_C __attribute__((naked)) TInt TExcTrap::Trap()
 	{

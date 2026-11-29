@@ -1,3 +1,4 @@
+// Portions Copyright (c) Nokia Corporation and/or its subsidiary(-ies)
 // Copyright The Phorepoc Authors
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 // xe_mmu.cpp -- Phorepoc amd64/x32: MMU primitives + address-space switch + the board/variant

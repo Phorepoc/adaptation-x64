@@ -35,7 +35,9 @@ void X64StartKeyboard()				{ if (&X64StartComm) X64StartComm(); X64StartKeyboard
 #else
 void X64StartKeyboard()				{ if (&X64StartComm) X64StartComm(); Skipped("keyboard"); }
 #endif
+#ifndef XK_LP64_NET					// NET: x86's xk_e1000.cpp + the real Ethernet LDD
 void X64StartNetwork()				{ Skipped("network"); }
+#endif
 #ifndef XK_LP64_SOUND					// SOUND_M64 (make_ekern_m64.sh): x86's xk_sound.cpp + xk_ac97/xk_hda + the real soundsc LDD
 void X64StartSound()				{ Skipped("sound"); }
 #endif
@@ -48,16 +50,21 @@ void X64StartPower()				{ Skipped("power"); }
 #endif
 
 // kernel-lp64's ROM builder (p64rom.inc): the factory of a built-in device (a kind-3 ROM entry), by the ids the
-// 32-bit x86 ROM uses (the pdk's make_phorepoc_rom.sh --builtin-device): 3 = esoundsc.ldd, 4 = soundsc.pdd
+// 32-bit x86 ROM uses (the pdk's make_phorepoc_rom.sh --builtin-device): 1 = enet.ldd, 2 = ethernet.pdd (xk_e1000.cpp),
+// 3 = esoundsc.ldd, 4 = soundsc.pdd
 // (xk_sound.cpp), 9 = surfacemanagerdriver.ldd when the surface manager is linked in.
 // The ROM builder runs in the bootstrap, identity-mapped, before the kernel's own addresses are: this function is
 // linked into the bootstrap (.boot.hook, ekern.lds) and only returns the factories' kernel addresses (-mcmodel=large
 // immediates; an if chain, as a switch's jump table would sit in the kernel's .rodata).
+extern "C" DLogicalDevice* X64CreateLdd_enet() __attribute__((weak));
+extern "C" DPhysicalDevice* X64CreatePdd_e1000() __attribute__((weak));
 extern "C" DLogicalDevice* X64CreateLdd_soundsc() __attribute__((weak));
 extern "C" DPhysicalDevice* X64CreatePdd_sound() __attribute__((weak));
 DLogicalDevice* CreateLogicalDevice_surfmgr() __attribute__((weak));
 extern "C" __attribute__((section(".boot.hook"), noinline)) TLinAddr Lp64BuiltinDevice(TUint32 aId)
 	{
+	if (aId == 1) return (TLinAddr)&X64CreateLdd_enet;
+	if (aId == 2) return (TLinAddr)&X64CreatePdd_e1000;
 	if (aId == 3) return (TLinAddr)&X64CreateLdd_soundsc;
 	if (aId == 4) return (TLinAddr)&X64CreatePdd_sound;
 	if (aId == 9) return (TLinAddr)&CreateLogicalDevice_surfmgr;

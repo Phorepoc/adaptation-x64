@@ -125,7 +125,9 @@ cc "$OBJ/b" "-I $OBJ/b $SD -DX64StartKeyboard=X64StartKeyboardI8042" "$BRD/xk_ke
 cc "$OBJ/b" "" "$BRD/xk_timesync.cpp"; cc "$OBJ/b" "" "$BRD/xk_absmouse.cpp"
 cc "$OBJ/b" "-DCreateLogicalDevice=CreateLogicalDevice_soundsc -DKernelModuleEntry=KernelModuleEntry_soundsc" "$EKA/drivers/soundsc/soundldd.cpp"
 cc "$OBJ/b" "" "$BRD/xk_ac97.cpp"; cc "$OBJ/b" "" "$BRD/xk_hda.cpp"; cc "$OBJ/b" "" "$BRD/xk_sound.cpp"
-cc "$OBJ/b" "-DXK_LP64_MEDIA=1 -DXK_LP64_DISPLAY=1 -DXK_LP64_POWER=1 -DXK_LP64_KEYBOARD=1 -DXK_LP64_SOUND=1" "$X64/xk_lp64.cpp"
+# the e1000 NIC (PDD) + the real Ethernet LDD: built-in devices 1 and 2
+cc "$OBJ/b" "$MED -DCreateLogicalDevice=CreateLogicalDevice_enet" "$EKA/drivers/ethernet/d_ethernet.cpp"; cc "$OBJ/b" "$MED" "$BRD/xk_e1000.cpp"
+cc "$OBJ/b" "-DXK_LP64_MEDIA=1 -DXK_LP64_DISPLAY=1 -DXK_LP64_POWER=1 -DXK_LP64_KEYBOARD=1 -DXK_LP64_SOUND=1 -DXK_LP64_NET=1" "$X64/xk_lp64.cpp"
 cc "$OBJ/b" "$SD -DXK_TOUCH_ROTATE=${TOUCH_ROTATE:-0}" "$BRD/xk_i2ctouch.cpp"
 cc "$OBJ/b" "" "$BRD/xk_acpiec.cpp"
 [ "$fails" = 0 ] || { echo "kernel.sh: $fails board files failed (logs in $OBJ/b)"; exit 1; }

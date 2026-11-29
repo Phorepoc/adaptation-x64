@@ -1,7 +1,10 @@
-/* Copyright The Phorepoc Authors
- * SPDX-License-Identifier: Apache-2.0 */
+/* Portions Copyright (c) Nokia Corporation and/or its subsidiary(-ies)
+ * Copyright The Phorepoc Authors
+ * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later */
 
 // variantmediadef.h -- the Phorepoc amd64 board's local-media map (VariantMediaDefIncludePath).
+// Derived from Syborg's variantmediadef.h (oss.FCL.sf.adapt.Qemu baseport/syborg/specific, EPL-1.0): the same guard,
+// IRAM macro set and values, with Phorepoc's comments.
 // Read by the unmodified drivers/medint/iram.cpp (the internal RAM drive).
 //
 // The internal RAM drive is LOCAL DRIVE 0. ESTART's auto-detect path (no ESTART.TXT) maps local

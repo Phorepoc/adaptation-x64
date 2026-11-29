@@ -1,0 +1,65 @@
+// Copyright The Phorepoc Authors
+// SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
+// xk_lp64.cpp -- the x86-64 LP64 kernel's glue for the shared kernel-lp64 hooks.
+#include <kernel/kern_priv.h>
+
+// kernel-lp64's DThread::Exit prints a failing thread's exit and calls the architecture's "who called" dump. x86 has
+// X64_CrashWho for the crash path; on an exit there is nothing more to add yet.
+extern "C" void Lp64DumpUserCaller()
+	{
+	}
+
+// The ROM secondary for SECONDARY=minisec (xk_minisec.cpp is x32 ring-3 code): a ring-3 spin in the user text
+// section, so the boot can reach "secondary started" without a user program (the null thread + tick milestone).
+extern "C" __attribute__((naked, section(".utext"))) void X64MinisecEntry()
+	{
+	__asm__("1: pause\n" "jmp 1b\n");
+	}
+
+// The kernel-to-tick subset leaves the device drivers out (xk_display/keyboard/media/e1000/sound/sg/svga/power):
+// their start-up calls are no-ops until each file is built for -m64.
+static void Skipped(const char* aWhat) { Kern::Printf("[lp64] %s: not built for -m64 yet", aWhat); }
+#ifndef XK_LP64_DISPLAY					// DISPLAY: x86's xk_display.cpp + xk_vmwsvga.cpp
+TInt X64NumberOfScreens()			{ return 0; }
+#endif
+#ifndef XK_LP64_MEDIA					// MEDIA=1 (make_ekern_m64.sh): x86's xk_media.cpp + the real ELOCD/medint
+void X64StartMediaExtensions()		{ Skipped("media"); }
+#endif
+#ifndef XK_LP64_DISPLAY
+void X64StartDisplay()				{ Skipped("display"); }
+#endif
+void X64StartComm() __attribute__((weak));	// MEDIA=1: ekern/xk_comm.cpp, ECOMM + the COM1 PDD 
+#ifdef XK_LP64_KEYBOARD					// KEYBOARD_M64: x86's xk_keyboard.cpp + xk_timesync.cpp
+void X64StartKeyboardI8042();
+void X64StartKeyboard()				{ if (&X64StartComm) X64StartComm(); X64StartKeyboardI8042(); }
+#else
+void X64StartKeyboard()				{ if (&X64StartComm) X64StartComm(); Skipped("keyboard"); }
+#endif
+void X64StartNetwork()				{ Skipped("network"); }
+#ifndef XK_LP64_SOUND					// SOUND_M64 (make_ekern_m64.sh): x86's xk_sound.cpp + xk_ac97/xk_hda + the real soundsc LDD
+void X64StartSound()				{ Skipped("sound"); }
+#endif
+#ifndef XK_LP64_DISPLAY
+void X64StartVmwSvga()				{ Skipped("svga"); }
+#endif
+void X64StartGraphicsResource()		{ Skipped("sgresource"); }
+#ifndef XK_LP64_POWER					// POWER_M64: x86's xk_power.cpp
+void X64StartPower()				{ Skipped("power"); }
+#endif
+
+// kernel-lp64's ROM builder (p64rom.inc): the factory of a built-in device (a kind-3 ROM entry), by the ids the
+// 32-bit x86 ROM uses (the pdk's make_phorepoc_rom.sh --builtin-device): 3 = esoundsc.ldd, 4 = soundsc.pdd
+// (xk_sound.cpp), 9 = surfacemanagerdriver.ldd when the surface manager is linked in.
+extern "C" DLogicalDevice* X64CreateLdd_soundsc() __attribute__((weak));
+extern "C" DPhysicalDevice* X64CreatePdd_sound() __attribute__((weak));
+DLogicalDevice* CreateLogicalDevice_surfmgr() __attribute__((weak));
+extern "C" TLinAddr Lp64BuiltinDevice(TUint32 aId)
+	{
+	switch (aId)
+		{
+	case 3: return (TLinAddr)&X64CreateLdd_soundsc;
+	case 4: return (TLinAddr)&X64CreatePdd_sound;
+	case 9: return (TLinAddr)&CreateLogicalDevice_surfmgr;
+	default: return 0;
+		}
+	}

@@ -1,0 +1,142 @@
+#!/usr/bin/env bash
+# Copyright The Phorepoc Authors
+# SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
+
+# recipes/kernel.sh -- build the x86-64 LP64 kernel and the bootable GRUB ISO that carries the 64-bit ROM file list
+# (the pdk's tools/p64rom.py output). Runs on Linux inside the toolchain container, as the 32-bit x86 recipe.
+#
+#   1. the kernel view: the pinned kernel source (kernel/eka), then the user-side LP64 type model (core
+#      os/toolchain/shims/lp64_eka: e32def.h, the user-visible headers, common/), then the shared kernel overlays
+#      (kernel-lp64 os/kernel/eka), then this repository's x86-64 overlays (os/kernel/eka) -> $KOUT/eka
+#   2. the kernel include shims and the exec tables (genexec.pl over execs.txt, as the 32-bit recipe)
+#   3. ekern + the flexible memory model + nkernSMP + the amd64 back end (os/kernel/x86/port), one relocatable object
+#   4. the board (os/kernel/x86/board), the bootstrap (os/kernel/x64/xboot.cpp + kernel-lp64's ROM builder and
+#      P64Image loader), the link at the LP64 layout (os/kernel/x64/ekern.lds) and the GRUB ISO
+#
+# Paths: PHOREPOC_PDK, PHOREPOC_CORE, PHOREPOC_SYMBIAN, PHOREPOC_BUILD as the 32-bit recipe; PHOREPOC_KERNEL_LP64 = the
+# kernel-lp64 checkout (default: beside the pdk). Input: $PHOREPOC_BUILD/rom/romfiles64.bin. Output: $KOUT/ekern.
+# Settings: SCREEN=WxH (default 360x640), SCALE=n (default 2), TRACE=<hex>, CPUS is the VM's.
+set -eu
+PDK="${PHOREPOC_PDK:?run it with phe image recipe kernel -b <board>}"
+HERE="$(cd "$(dirname "$0")/.." && pwd)"
+export PHOREPOC_CORE="${PHOREPOC_CORE:-$PDK/../core}"
+export PHOREPOC_SYMBIAN="${PHOREPOC_SYMBIAN:-$PHOREPOC_CORE/symbian}"
+export PHOREPOC_BUILD="${PHOREPOC_BUILD:-$PHOREPOC_CORE/build}"
+KLP="${PHOREPOC_KERNEL_LP64:-$PDK/../kernel-lp64}"
+SYM10="$PHOREPOC_SYMBIAN/symbian-2010"
+KHS="${KHS:-$SYM10/oss.FCL.sf.os.kernelhwsrv}"
+SY="$SYM10/oss.FCL.sf.adapt.Qemu/baseport/syborg"
+LPE="$PHOREPOC_CORE/os/toolchain/shims/lp64_eka"
+KOUT="${KOUT:-$PHOREPOC_BUILD/x64}"
+ROMF="${ROMFILES:-$PHOREPOC_BUILD/rom/romfiles64.bin}"
+for d in "$KHS/kernel/eka" "$LPE/include" "$KLP/os/kernel/eka" "$KLP/os/kernel/lp64"; do
+  [ -d "$d" ] || { echo "kernel.sh: missing $d" >&2; exit 1; }
+done
+[ -f "$ROMF" ] || { echo "kernel.sh: no 64-bit ROM file list at $ROMF (pdk tools/p64rom.py)" >&2; exit 1; }
+X86="$HERE/os/kernel/x86"; BRD="$X86/board"; PORT="$X86/port"; X64="$HERE/os/kernel/x64"; LPK="$KLP/os/kernel/lp64"
+mkdir -p "$KOUT"; t0=$(date +%s)
+
+echo "[view] kernel source + LP64 type model + kernel-lp64 + x86-64 overlays"
+EKA="$KOUT/eka"; rm -rf "$EKA"; mkdir -p "$EKA"
+cp -r "$KHS/kernel/eka/." "$EKA/"
+for d in include common; do cp -r "$LPE/$d/." "$EKA/$d/"; done
+cp -r "$KLP/os/kernel/eka/." "$EKA/"
+cp -r "$HERE/os/kernel/eka/." "$EKA/"
+
+echo "[kinc] kernel include shims + exec tables"
+KINC="$KOUT/kinc"; rm -rf "$KINC"; mkdir -p "$KINC/kernel"
+echo "#include \"$EKA/include/heap_hybrid.h\"" > "$KINC/kernel/heap_hybrid.h"
+echo "#include \"$KHS/halservices/hal/inc/hal_int.h\"" > "$KINC/kernel/hal_int.h"
+SHIM="$(mktemp -d)"; trap 'rm -rf "$SHIM"' EXIT
+printf '#!/bin/sh\nargs=""\nfor a in "$@"; do case "$a" in -I-|-lang-c++) ;; *) args="$args $a";; esac; done\nexec g++ -E -x c++ $args\n' > "$SHIM/cpp"
+chmod +x "$SHIM/cpp"
+( cd "$EKA/kernel" && PATH="$SHIM:$PATH" perl genexec.pl -i execs.txt \
+    -e "$KINC/kernel/exec_enum.h" -u "$KINC/kernel/exec_user.h" -k "$KINC/kernel/exec_kernel.h" )
+
+CXX="g++ -m64 -mno-red-zone -masm=intel -ffreestanding -fno-pic -fno-pie -fno-stack-protector -nostdinc -std=gnu++03 \
+     -fno-exceptions -fno-rtti -fno-lifetime-dse -fstack-reuse=named_vars -fno-strict-aliasing -fno-delete-null-pointer-checks \
+     -w -mgeneral-regs-only -O2 -fno-builtin -fno-tree-loop-distribute-patterns -mcmodel=large"
+SC="${SCREEN:-360x640}"
+DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D__IN_KERNEL__ -D_UNICODE \
+      -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=0 -DXK_DEBUG_NMI=0 -DXK_FB_SHADOW=-1 -DXK_DUMP_AT=0 -DXK_SLIDE_CLOSED=0 \
+      -DXK_DISK_AS_D=0 -DXK_VSCREENS=0 -D__SMP__ -DMONITOR_THREAD_CPU_TIME -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE"
+MM="-I $X64/mm -I $EKA/include/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible/mmu \
+    -I $EKA/include/memmodel/epoc/mmubase -I $EKA/memmodel/epoc/mmubase"
+INCS="-I $PORT/x64smp -I $EKA/include/nkernsmp -I $EKA/include/nkernsmp/x86 -I $EKA/include -I $EKA/include/kernel \
+      -I $EKA/include/kernel/x86 -I $EKA/include/memmodel/epoc $MM -I $EKA/include/memmodel/epoc/flexible/x86 \
+      -I $EKA/memmodel/epoc/flexible/mmu/x86 -I $EKA/memmodel/epoc -I $EKA/klib -I $EKA/common \
+      -I $KHS/halservices/hal/inc -I $KINC -I $KINC/kernel -I $PORT -I $PORT/x64ekern -I $BRD -I $LPK"
+PRE="-include $PORT/port_prelude.h -include e32def.h"
+OBJ="$KOUT/obj"; rm -rf "$OBJ"; mkdir -p "$OBJ/k" "$OBJ/b"
+fails=0
+cc() {	# cc <obj dir> <extra flags> <source>
+  local o="$1/$(echo "${3#$EKA/}" | tr '/' '_' | sed 's/\.[^.]*$//').o"
+  $CXX $DEFS $INCS $PRE $2 -c "$3" -o "$o" 2>"$o.log" || { echo "FAIL ${3#$EKA/}: $(grep -m1 'error:' "$o.log" | cut -c1-200)"; fails=$((fails+1)); }
+}
+
+echo "[ekern] kernel, klib, memory model, nkernSMP, amd64 back end"
+TUS="$(cd "$EKA" && ls kernel/*.cpp klib/*.cpp kernel/x86/*.cpp klib/x86/*.cpp memmodel/epoc/flexible/mmu/x86/*.cpp \
+        memmodel/epoc/flexible/x86/*.cpp 2>/dev/null)
+common/alloc.cpp common/array.cpp common/des8.cpp common/mem.cpp common/heap_hybrid.cpp common/debugfunction.cpp common/secure.cpp
+$(cd "$EKA" && ls memmodel/epoc/*.cpp memmodel/epoc/flexible/*.cpp memmodel/epoc/flexible/mmu/*.cpp \
+  memmodel/epoc/mmubase/kblockmap.cpp memmodel/epoc/mmubase/ramalloc.cpp memmodel/epoc/mmubase/defragbase.cpp)"
+for tu in $TUS; do
+  case "$tu" in kernel/x86/cmon*|kernel/x86/*_entry*.cpp|kernel/crash*|kernel/smon*|kernel/kdebug.cpp|kernel/array_eabi.cpp|kernel/exstart.cpp|*monitor.cpp) continue;; esac
+  cc "$OBJ/k" "" "$EKA/$tu"
+done
+for spec in nklib.cpp:nkern nkern.cpp:nkernsmp nkerns.cpp:nkernsmp sched.cpp:nkernsmp dfcs.cpp:nkernsmp \
+            nk_timer.cpp:nkernsmp nk_irq.cpp:nkernsmp nk_bal.cpp:nkernsmp; do
+  cc "$OBJ/k" "" "$EKA/${spec##*:}/${spec%%:*}"
+done
+BCXX=$(echo "$CXX" | sed 's/-masm=intel//')
+for b in x64s_atomics x64s_ncutils x64s_ncsched; do
+  [ -f "$PORT/x64smp/$b.cpp" ] || continue
+  $BCXX $DEFS $INCS $PRE -c "$PORT/x64smp/$b.cpp" -o "$OBJ/k/$b.o" 2>"$OBJ/k/$b.log" || { echo "FAIL $b"; fails=$((fails+1)); }
+done
+gcc -m64 -c "$PORT/x64_ctxsw.S" -o "$OBJ/k/x64_ctxsw.o"
+for b in "$PORT"/x64ekern/*.cpp; do cc "$OBJ/k" "" "$b"; done
+[ "$fails" = 0 ] || { echo "kernel.sh: $fails kernel files failed (logs in $OBJ/k)"; exit 1; }
+ld -r -o "$KOUT/kernel.o" "$OBJ"/k/*.o
+
+echo "[board] bootstrap, ROM builder, drivers"
+gcc -m64 -fno-pic -c "$X86/boot.S" -o "$OBJ/b/boot.o"
+gcc -m64 -fno-pic -c "$BRD/xk_vectors.S" -o "$OBJ/b/xk_vectors.o"
+gcc -m64 -fno-pic -c "$BRD/xk_aptramp.S" -o "$OBJ/b/xk_aptramp.o"
+gcc -m64 -fno-pic -DUIMAGE_SECTION_ROMFILES -DUIMAGE_BIN="\"$ROMF\"" -c "$BRD/xk_uimage.S" -o "$OBJ/b/xk_uimage.o"
+cc "$OBJ/b" "" "$LPK/p64loader.cpp"
+cc "$OBJ/b" "" "$X64/xboot.cpp"
+for f in xk_entry xk_irq xk_smp xk_interrupt; do cc "$OBJ/b" "" "$BRD/$f.cpp"; done
+cc "$OBJ/b" "-DDbgMemDump=DbgMemDump_ncirq" "$EKA/nkernsmp/x86/ncirq.cpp"
+cc "$OBJ/b" "-fno-access-control" "$BRD/xk_threaddump.cpp"
+cc "$OBJ/b" "-DKernelModuleEntry=X64ExstartEntry -DInitExtension=X64ExstartInit" "$EKA/kernel/exstart.cpp"
+MED="-I $EKA/drivers/locmedia -I $EKA/drivers/locmedia/traces -I $EKA/include/drivers"
+cc "$OBJ/b" "$MED -DInitExtension=InitExtension_locmedia -DKernelModuleEntry=KernelModuleEntry_locmedia -DCreateLogicalDevice=CreateLogicalDevice_locmedia" "$EKA/drivers/locmedia/locmedia.cpp"
+cc "$OBJ/b" "$MED" "$EKA/drivers/locmedia/dmasupport.cpp"
+cc "$OBJ/b" "$MED -DInitExtension=InitExtension_medint -DKernelModuleEntry=KernelModuleEntry_medint -DCreatePhysicalDevice=CreatePhysicalDevice_medint" "$EKA/drivers/medint/iram.cpp"
+cc "$OBJ/b" "$MED" "$BRD/xk_media.cpp"; cc "$OBJ/b" "$MED" "$BRD/xk_ata.cpp"; cc "$OBJ/b" "" "$BRD/xk_ahci.cpp"
+cc "$OBJ/b" "$MED -DKernelModuleEntry=KernelModuleEntry_ecomm -DCreateLogicalDevice=CreateLogicalDevice_ecomm" "$EKA/drivers/ecomm/d_comm.cpp"
+cc "$OBJ/b" "$MED -I $BRD/media -I $SY/serial -DKernelModuleEntry=KernelModuleEntry_uart -DCreatePhysicalDevice=CreatePhysicalDevice_uart" "$BRD/xk_comm.cpp"
+SD="-DXK_SCREEN_W=${SC%x*} -DXK_SCREEN_H=${SC#*x} -DXK_SCALE=${SCALE:-2}"
+cc "$OBJ/b" "$SD" "$BRD/xk_display.cpp"; cc "$OBJ/b" "$SD" "$BRD/xk_vmwsvga.cpp"
+cc "$OBJ/b" "" "$BRD/xk_power.cpp"
+awk '/KConvertCode\[\] *=/{on=1;next} on&&/^ *};/{print "}";exit} on{print}' "$SY/keyboard/syborg_keyboard.h" > "$OBJ/b/xk_kbdtable.inc"
+[ "$(grep -c "EStdKey" "$OBJ/b/xk_kbdtable.inc")" -gt 50 ] || { echo "kernel.sh: keyboard table extraction failed"; exit 1; }
+cc "$OBJ/b" "-I $OBJ/b $SD -DX64StartKeyboard=X64StartKeyboardI8042" "$BRD/xk_keyboard.cpp"
+cc "$OBJ/b" "" "$BRD/xk_timesync.cpp"; cc "$OBJ/b" "" "$BRD/xk_absmouse.cpp"
+cc "$OBJ/b" "-DCreateLogicalDevice=CreateLogicalDevice_soundsc -DKernelModuleEntry=KernelModuleEntry_soundsc" "$EKA/drivers/soundsc/soundldd.cpp"
+cc "$OBJ/b" "" "$BRD/xk_ac97.cpp"; cc "$OBJ/b" "" "$BRD/xk_hda.cpp"; cc "$OBJ/b" "" "$BRD/xk_sound.cpp"
+cc "$OBJ/b" "-DXK_LP64_MEDIA=1 -DXK_LP64_DISPLAY=1 -DXK_LP64_POWER=1 -DXK_LP64_KEYBOARD=1 -DXK_LP64_SOUND=1" "$X64/xk_lp64.cpp"
+cc "$OBJ/b" "$SD -DXK_TOUCH_ROTATE=${TOUCH_ROTATE:-0}" "$BRD/xk_i2ctouch.cpp"
+cc "$OBJ/b" "" "$BRD/xk_acpiec.cpp"
+[ "$fails" = 0 ] || { echo "kernel.sh: $fails board files failed (logs in $OBJ/b)"; exit 1; }
+echo "compiled in $(( $(date +%s) - t0 )) s"
+
+echo "[link] ekern.elf + GRUB ISO"
+RA=$(( ($(stat -c %s "$ROMF") * 2 + 0x1000000 + 0x1FFFFF) & ~0x1FFFFF ))
+ld --defsym=__romarea_size=$RA -n -z max-page-size=0x1000 -T "$X64/ekern.lds" -Map "$KOUT/ekern.map" -o "$KOUT/ekern.elf" \
+   "$OBJ"/b/*.o "$KOUT/kernel.o" 2>"$KOUT/ld.log" \
+  || { grep -v "RWX\|GNU-stack\|deprecated" "$KOUT/ld.log" | c++filt | sed 's/.*undefined reference to //' | sort -u | head -60; exit 1; }
+grub-file --is-x86-multiboot2 "$KOUT/ekern.elf" || { echo "kernel.sh: not a multiboot2 image"; exit 1; }
+rm -rf "$KOUT/iso"; mkdir -p "$KOUT/iso/boot/grub"; cp "$KOUT/ekern.elf" "$KOUT/iso/boot/phorepoc.elf"; cp "$X86/grub.cfg" "$KOUT/iso/boot/grub/"
+grub-mkrescue -o "$KOUT/phorepoc-ekern-x64.iso" "$KOUT/iso" 2>/dev/null
+echo "kernel ok: $(stat -c %s "$KOUT/phorepoc-ekern-x64.iso") $KOUT/phorepoc-ekern-x64.iso ($(( $(date +%s) - t0 )) s)"

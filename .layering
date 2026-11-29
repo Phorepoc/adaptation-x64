@@ -1,0 +1,8 @@
+# What this architecture repository must not name (pdk tools/ci/layering.sh, docs/layering.md): its boards, other
+# devices, the other architecture repositories
+pine ?phone
+pine64
+adaptation-[a-wyz0-9]
+belle
+open4all
+\b701\b

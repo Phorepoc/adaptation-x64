@@ -55,13 +55,13 @@ void X64StartPower()				{ Skipped("power"); }
 // (xk_sound.cpp), 9 = surfacemanagerdriver.ldd when the surface manager is linked in.
 // The ROM builder runs in the bootstrap, identity-mapped, before the kernel's own addresses are: this function is
 // linked into the bootstrap (.boot.hook, ekern.lds) and only returns the factories' kernel addresses (-mcmodel=large
-// immediates; an if chain, as a switch's jump table would sit in the kernel's .rodata).
+// immediates; no jump table: GCC turns even an if chain of 5 ids into one, and it would sit in the kernel's .rodata).
 extern "C" DLogicalDevice* X64CreateLdd_enet() __attribute__((weak));
 extern "C" DPhysicalDevice* X64CreatePdd_e1000() __attribute__((weak));
 extern "C" DLogicalDevice* X64CreateLdd_soundsc() __attribute__((weak));
 extern "C" DPhysicalDevice* X64CreatePdd_sound() __attribute__((weak));
 DLogicalDevice* CreateLogicalDevice_surfmgr() __attribute__((weak));
-extern "C" __attribute__((section(".boot.hook"), noinline)) TLinAddr Lp64BuiltinDevice(TUint32 aId)
+extern "C" __attribute__((section(".boot.hook"), noinline, optimize("no-jump-tables"))) TLinAddr Lp64BuiltinDevice(TUint32 aId)
 	{
 	if (aId == 1) return (TLinAddr)&X64CreateLdd_enet;
 	if (aId == 2) return (TLinAddr)&X64CreatePdd_e1000;

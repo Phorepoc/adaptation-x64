@@ -15,6 +15,7 @@
 
 #include <x86_mem.h>
 #include "xk_interrupt.h"
+#include "../port/x64ekern/x64_root.h"
 
 extern "C" TSubScheduler& SubScheduler();					// x64s_ncutils.cpp
 extern "C" void generic_ipi_isr(TSubScheduler* aS);			// nkernsmp/nkern.cpp
@@ -32,8 +33,8 @@ struct SX64TrapFrame
 const TUint KVecTimer		= 0x40;		// local-APIC timer (system tick + timeslice)
 const TUint KVecSpurious	= 0xFF;		// local-APIC spurious: no EOI
 
-static inline TUint32 LapicRd(TUint aReg)				{ return *(volatile TUint32*)(0xFEE00000u+aReg); }
-static inline void LapicWr(TUint aReg, TUint32 aVal)	{ *(volatile TUint32*)(0xFEE00000u+aReg) = aVal; }
+static inline TUint32 LapicRd(TUint aReg)				{ return *(volatile TUint32*)(KX64LapicLin+aReg); }
+static inline void LapicWr(TUint aReg, TUint32 aVal)	{ *(volatile TUint32*)(KX64LapicLin+aReg) = aVal; }
 static inline void outb(TUint16 aPort, TUint8 aVal)
 	{ __asm__ __volatile__("out dx, al" : : "d"(aPort), "a"(aVal)); }
 static inline TUint8 inb(TUint16 aPort)

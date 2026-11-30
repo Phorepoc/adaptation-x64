@@ -27,6 +27,7 @@
 #include <kernel/kernboot.h>
 #include <mmboot.h>
 #include "xk_board.h"
+#include "../x86/port/x64ekern/x64_root.h"
 
 typedef TUint64 TEntry;				// a long-mode page-table entry, any level
 
@@ -158,13 +159,10 @@ static TUint32 AllocAndMap(TLinAddr aLin, TUint32 aSize, TEntry aPerm)
 	}
 
 /******************************************************************************
- * Fixed boot-time addresses above the flexible map's last region (KPageTableEnd =
- * 0xFEC00000 was chosen by the IA-32 port so the APICs can be identity-mapped).
+ * The root area: per-CPU PML4+PDPT pages (cpu n at +n*0x2000, its PDPT at +0x1000), then the shared kernel PDPT and
+ * the low PD. The kernel reaches it, the APICs and the AP trampoline page at x64_root.h's fixed kernel addresses.
  ******************************************************************************/
-const TLinAddr KIoApicLin	= 0xFEC00000u;
-const TLinAddr KLocalApicLin= 0xFEE00000u;
 const TUint32  KX64RootExtra	= 2;			// PHOREPOC x64 LP64: + the shared kernel PDPT + the low PD
-const TLinAddr KX64RootLin	= 0xFEF00000u;	// per-CPU PML4+PDPT pages: cpu n at +n*0x2000 (PML4), +0x1000 (PDPT)
 const TUint    KX64MaxCpus	= 8;
 
 // Offsets inside super page + CPU pages (include/kernel/x86/bootdefs.h)
@@ -719,7 +717,6 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	sp.iRomHeaderPhys = romPhys;
 	{ TUint32 a=1,b,c,d; __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d)); sp.iCpuId = d; }
 	sp.iReserved[0] = (TInt)rootPhys;							// PHOREPOC: per-CPU PML4/PDPT area, physical
-	sp.iReserved[1] = (TInt)rootPhys;							// PHOREPOC x64 LP64: identity-mapped by the low PD						//           ... and linear
 	FramebufferFromMultiboot(aMultibootInfo, sp.iReserved);	// [16..20], xk_board.h
 	Trace("framebuffer phys", (TUint32)sp.iReserved[KX64SuperFbPhys]);
 	{
@@ -772,6 +769,12 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 		for (TUint i=0; i<4; ++i)
 			pdpt[4+i] = ((TEntry)(TLinAddr)KernPd + i*KPageSize) | KPermPde;
 		}
+	// the kernel's own mappings of what the identity map reaches (x64_root.h): the identity entries (pdpt[0], [3])
+	// only carry each CPU across its switch to the high half, and that CPU drops them right after
+	MapContiguous(KX64IoApicLin, 0xFEC00000u, KPageSize, KPermHw);
+	MapContiguous(KX64LapicLin, 0xFEE00000u, KPageSize, KPermHw);
+	MapContiguous(KX64ApTrampLin, KX64ApTrampPhys, KPageSize, KPermKernel);
+	MapContiguous(KX64RootAreaLin, rootPhys, (KX64MaxCpus*2+KX64RootExtra)*KPageSize, KPermKernel);
 
 	// as arm64 aboot.cpp: a page-table page holds ONE page table under LP64 (x86's IA-32 page held 4), so the
 	// boot pages leave the kernel no spare page tables, and PageTableAllocator::Init2 maps the page-table window with

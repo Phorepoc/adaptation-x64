@@ -21,14 +21,15 @@
 #include <e32def.h>
 #include <nkern.h>
 #include <nk_priv.h>
+#include "x64_root.h"
 #include <nk_irq.h>
 
 /* --- LAPIC (fixed MMIO base, mapped UC by boot.S) --------------------------- */
-#define LAPIC_BASE   0xFEE00000ULL
+#define LAPIC_BASE   KX64LapicLin    /* the local APIC's kernel mapping (x64_root.h) */
 #define LAPIC_EOI    0x0B0
 #define LAPIC_ICR_LO 0x300
 #define LAPIC_ICR_HI 0x310
-/* LAPIC MMIO base 0xFEE00000 is above the small-code-model limit AND its registers
+/* LAPIC MMIO base is above the small-code-model limit AND its registers
  * must be accessed strictly 32-bit (a 64-bit access reads/writes wrongly). Hold the
  * base in a .data pointer (materialised, not folded) and force explicit movl. */
 static volatile TUint8* gLapicBase = (volatile TUint8*)LAPIC_BASE;

@@ -34,5 +34,4 @@ sources it needs are kept here as copies, so this repository builds without it.
 ## Status
 
 The layout and the recipe are new. The kernel sources are the ones the private 64-bit amd64 bring-up booted to the
-System State Manager's Normal state in VirtualBox. Open: the network (e1000) and USB host drivers are not in the
-64-bit kernel yet; the low 4 GiB below the user window is not yet unmapped for the boot identity map.
+System State Manager's Normal state in VirtualBox.

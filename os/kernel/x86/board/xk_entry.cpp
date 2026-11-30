@@ -98,7 +98,7 @@ static inline TInt ThisCpu()
 	__asm__ __volatile__("str %0" : "=r"(sel));
 	if (X64_TssSelBase && sel >= X64_TssSelBase)
 		return (sel - X64_TssSelBase) >> 4;
-	return X64_CpuOfApic[*(volatile TUint32*)0xFEE00020u >> 24];
+	return X64_CpuOfApic[*(volatile TUint32*)(KX64LapicLin+0x20) >> 24];
 	}
 
 static TUint64	Gdt[5+2*KMaxCpus];		// 5 fixed descriptors, then one 16-byte TSS descriptor per CPU
@@ -404,7 +404,7 @@ void DX64Variant::Idle()
 void DX64Variant::GetCpuBootData(SCpuBootData* aInfo)
 	{
 	memclr(aInfo, KMaxCpus*sizeof(SCpuBootData));
-	TUint32 id = *(volatile TUint32*)0xFEE00020u >> 24;
+	TUint32 id = *(volatile TUint32*)(KX64LapicLin+0x20) >> 24;
 	aInfo[0].iPresent = 1;
 	aInfo[0].iAPICID = (TUint8)id;
 	// the application processors the bootstrap found in the ACPI MADT (x64_root.h); SMP=0 builds ignore them
@@ -554,26 +554,25 @@ extern "C" __attribute__((section(".text.entry"))) void _E32Startup(TLinAddr aRo
 	outb(0x21,0x04); outb(0xA1,0x02); outb(0x21,0x01); outb(0xA1,0x01);
 	outb(0x21,0xFF); outb(0xA1,0xFF);
 
-	X64_CpuOfApic[*(volatile TUint32*)0xFEE00020u >> 24] = 0;
+	X64_CpuOfApic[*(volatile TUint32*)(KX64LapicLin+0x20) >> 24] = 0;
 	X64_InstallDescriptorTables(0, (sp+0xFFF)&~0xFFFu);
 	X64_TssSelBase = KSelTss;				// from now on STR says which CPU (each loads KSelTss + 16*cpu)
 	X64_EnableFpu();
 	Put("[ekern] GDT/TSS/IDT now in kernel memory; faults are loud from here\n");
 
-	// Nothing low is needed any more: drop the bootstrap's temporary 4 MiB identity window (two 2 MiB
-	// PDEs at the bottom of the kernel's local page directory) before the memory model inventories
-	// the address space.
-	TPde* pd = (TPde*)KPageDirectoryBase;
-	pd[0] = 0;  pd[1] = 0;
-	__asm__ __volatile__("mov rax, cr3; mov cr3, rax" : : : "rax");
-
 	// CPU 0's long-mode root (built by xboot.cpp) -> the address-space switch code.
 	const SSuperPageBase& s = *(const SSuperPageBase*)aSuperPage;
 	X64_CpuRoot[0].iPml4Phys = (TUint32)s.iReserved[KX64SuperRootPhys];
-	X64_CpuRoot[0].iPdpt = (TUint64*)((TLinAddr)(TUint32)s.iReserved[KX64SuperRootLin] + 0x1000);	// (TUint32): no sign extension under LP64
+	X64_CpuRoot[0].iPdpt = (TUint64*)(KX64RootAreaLin + 0x1000);
+
+	// Nothing low is needed any more: drop the bootstrap's identity entries (the low PD at PDPT[0] and [3]) from
+	// this CPU's root before the memory model inventories the address space. A NULL or low pointer faults from here.
+	X64_CpuRoot[0].iPdpt[0] = 0;
+	X64_CpuRoot[0].iPdpt[3] = 0;
+	__asm__ __volatile__("mov rax, cr3; mov cr3, rax" : : : "rax");
 
 	// SubScheduler() resolves through the local APIC id from the very first NKern call.
-	TUint32 apic = *(volatile TUint32*)0xFEE00020u >> 24;
+	TUint32 apic = *(volatile TUint32*)(KX64LapicLin+0x20) >> 24;
 	SubSchedulerLookupTable[apic & 0xFF] = &TheSubSchedulers[0];
 
 	PP::InitSuperPageFromRom(aRomHeader, aSuperPage);

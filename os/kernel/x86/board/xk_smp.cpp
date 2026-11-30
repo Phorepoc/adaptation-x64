@@ -34,11 +34,12 @@ struct SX64ApParams			// the block at the end of the trampoline (xk_aptramp.S p_
 	volatile TUint32 iAlive;
 	};
 
-const TLinAddr KApTrampBase = 0x8000;		// SIPI vector 0x08; identity-mapped while an AP boots
+// The trampoline runs at physical KX64ApTrampPhys (SIPI vector 0x08), identity-mapped in the AP's own root while it
+// switches to long mode; the boot CPU writes it through its kernel mapping KX64ApTrampLin (x64_root.h).
 static volatile TUint32 ApAlive;			// set by the AP once it runs in the high half
 
-static inline TUint32 LapicRd(TUint aReg)				{ return *(volatile TUint32*)(0xFEE00000u+aReg); }
-static inline void LapicWr(TUint aReg, TUint32 aVal)	{ *(volatile TUint32*)(0xFEE00000u+aReg) = aVal; }
+static inline TUint32 LapicRd(TUint aReg)				{ return *(volatile TUint32*)(KX64LapicLin+aReg); }
+static inline void LapicWr(TUint aReg, TUint32 aVal)	{ *(volatile TUint32*)(KX64LapicLin+aReg) = aVal; }
 
 static void SendInitIpi(TUint32 aApicId, TUint32 aIcrLow)
 	{
@@ -52,6 +53,11 @@ static void SendInitIpi(TUint32 aApicId, TUint32 aIcrLow)
 extern "C" void X64_ApEntry(volatile SAPBootInfo* aInfo)
 	{
 	TInt cpu = X64_CpuOfApic[LapicRd(0x20)>>24];
+	// the identity entries (the low PD at PDPT[0] and [3]) only carried this CPU across its switch to the high half:
+	// drop them from its root, so a NULL or low pointer faults here as on the boot CPU
+	X64_CpuRoot[cpu].iPdpt[0] = 0;
+	X64_CpuRoot[cpu].iPdpt[3] = 0;
+	__asm__ __volatile__("mov rax, cr3; mov cr3, rax" : : : "rax");
 	X64_InstallDescriptorTables(cpu, (TLinAddr)aInfo->iInitStackBase + aInfo->iInitStackSize);
 	X64_EnableFpu();
 	LapicWr(0xF0, 0x1FF);						// software-enable this local APIC (spurious = 0xFF)
@@ -73,18 +79,17 @@ TInt NKern::BootAP(volatile SAPBootInfo* aInfo)
 
 	// This CPU's long-mode root (xboot.cpp made every root a copy of the kernel's address space).
 	const TUint32 rootPhys = (TUint32)s.iReserved[KX64SuperRootPhys] + cpu*0x2000;
-	const TLinAddr rootLin = (TLinAddr)(TUint32)s.iReserved[KX64SuperRootLin] + cpu*0x2000;	// (TUint32): no sign extension under LP64
+	const TLinAddr rootLin = KX64RootAreaLin + cpu*0x2000;
 	X64_CpuRoot[cpu].iPml4Phys = rootPhys;
 	X64_CpuRoot[cpu].iPdpt = (TUint64*)(rootLin + 0x1000);
 	X64_CpuOfApic[apic & 0xFF] = (TUint8)cpu;
 
-	// Temporary identity 2 MiB page at the bottom of the KERNEL's local page directory: lets us write
-	// the trampoline at physical 0x8000 and keeps it mapped for the AP across its CR0.PG flip. We must
-	// be running in the kernel's address space for that (true for the boot-time supervisor thread).
+	// The AP's own root still has the identity entries that carry it across its CR0.PG flip (it drops them in
+	// X64_ApEntry). We write the trampoline through its kernel mapping, from the kernel's address space (true for
+	// the boot-time supervisor thread).
 	TUint64 cr3;
 	__asm__ __volatile__("mov %0, cr3" : "=r"(cr3));
-	if (((TUint32)cr3 & ~0xFFFu) != (TUint32)X64_CpuRoot[0].iPml4Phys
-			|| (X64_CpuRoot[0].iPdpt[0] & ~0xFFFull) != (X64_CpuRoot[cpu].iPdpt[0] & ~0xFFFull))
+	if (((TUint32)cr3 & ~0xFFFu) != (TUint32)X64_CpuRoot[0].iPml4Phys || !X64_CpuRoot[cpu].iPdpt[0])
 		{
 		Kern::Printf("[smp] BootAP: not in the kernel address space -- refusing");
 		return KErrGeneral;
@@ -96,8 +101,8 @@ TInt NKern::BootAP(volatile SAPBootInfo* aInfo)
 #endif
 
 	const TUint size = (TUint)(xk_ap_tramp_end - xk_ap_tramp_start);
-	memcpy((TAny*)KApTrampBase, xk_ap_tramp_start, size);
-	SX64ApParams& p = *(SX64ApParams*)(KApTrampBase + (xk_ap_params - xk_ap_tramp_start));
+	memcpy((TAny*)KX64ApTrampLin, xk_ap_tramp_start, size);
+	SX64ApParams& p = *(SX64ApParams*)(KX64ApTrampLin + (xk_ap_params - xk_ap_tramp_start));
 	TUint64 cr0, cr4;
 	__asm__ __volatile__("mov %0, cr0" : "=r"(cr0));
 	__asm__ __volatile__("mov %0, cr4" : "=r"(cr4));
@@ -117,7 +122,7 @@ TInt NKern::BootAP(volatile SAPBootInfo* aInfo)
 	Kern::NanoWait(10000000);
 	for (TInt i=0; i<2 && !ApAlive; ++i)
 		{
-		SendInitIpi(apic, 0x00004600 | (KApTrampBase>>12));
+		SendInitIpi(apic, 0x00004600 | (KX64ApTrampPhys>>12));
 		Kern::NanoWait(200000);
 		}
 	for (TInt i=0; i<1000 && !ApAlive; ++i)

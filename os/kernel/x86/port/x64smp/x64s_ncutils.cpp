@@ -9,15 +9,16 @@
 #include <e32def.h>
 #include <nkern.h>
 #include <nk_priv.h>
+#include "x64_root.h"
 
 #define X64_RFLAGS_IF  0x200
 
-/* LAPIC MMIO register accessor. The base 0xFEE00000 is ABOVE the 2 GiB small-code-
+/* LAPIC MMIO register accessor. The base is ABOVE the 2 GiB small-code-
  * model limit, so a plain absolute deref of the constant compiles to a broken
  * addressing form that reads the wrong location (returns 0). Force the address
  * through a register with an opaque asm so GCC materialises the full 64-bit value
  * (movabs) instead of folding it into a small-model absolute memory operand. */
-static volatile TUint8* gLapic = (volatile TUint8*)0xFEE00000ULL;   // byte base
+static volatile TUint8* gLapic = (volatile TUint8*)KX64LapicLin;   // byte base: the local APIC's kernel mapping (x64_root.h)
 
 /* LAPIC registers MUST be accessed as 32-bit MMIO. A plain C deref of a TUint32*
  * can compile to a 64-bit load here (which QEMU's LAPIC returns 0 for), so force an

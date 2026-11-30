@@ -10,8 +10,8 @@
 //   - which is a thin shim over NKern::InterruptInit/Bind/Enable (the REAL nkernsmp/nk_irq.cpp: handler
 //     lists, tied events, level-triggered masking). The SMP shape, as in the NaviEngine variant: Bind
 //     returns a HANDLE, which Enable/Disable/Unbind accept (as they accept the plain id).
-//   - whose hardware half is the REAL IA-32 nkernsmp/x86/ncirq.cpp, compiled unmodified: TIoApic at
-//     0xFEC00000 (identity-mapped by xboot.cpp), redirection entries in flat LOGICAL destination mode
+//   - whose hardware half is the REAL IA-32 nkernsmp/x86/ncirq.cpp (one delta: TIoApic at the IOAPIC's kernel
+//     mapping KX64IoApicLin, x64_root.h, as the local APIC in apic.h), redirection entries in flat LOGICAL destination mode
 //     (NIrq::HwInit1/HwInit2AP give CPU n logical id 1<<n; every pin starts aimed at CPU 0), EOI to the
 //     local APIC.
 //   - and the entry: xk_irq.cpp sends vectors KX64VecIrqBase + GSI to NKern::Interrupt(GSI), i.e.
@@ -27,6 +27,7 @@
 #include <assp.h>
 #include "xk_board.h"
 #include "xk_interrupt.h"
+#include "../port/x64ekern/x64_root.h"
 
 static TUint8 IsaMap[16];				// copied from the super page at Init1 (xk_board.h encoding)
 static TUint32 PinReady;				// NIrq[pin] initialised
@@ -37,8 +38,8 @@ void X64InterruptInit1()
 	for (TInt i=0; i<16; ++i)
 		IsaMap[i] = m[i];
 	NIrq::HwInit1();					// boot CPU: flat logical destination, logical id 1
-	*(volatile TUint32*)0xFEC00000u = 1;						// IOAPIC version register
-	TInt pins = 1 + ((*(volatile TUint32*)0xFEC00010u >> 16) & 0xFF);
+	*(volatile TUint32*)KX64IoApicLin = 1;						// IOAPIC version register
+	TInt pins = 1 + ((*(volatile TUint32*)(KX64IoApicLin+0x10) >> 16) & 0xFF);
 	Kern::Printf("[irq] IOAPIC: %d pins, device vectors 0x%02x+GSI; ISA irq0 -> GSI %d, irq1 -> %d, irq12 -> %d, irq14 -> %d",
 					pins, KX64VecIrqBase, X64IsaToGsi(0), X64IsaToGsi(1), X64IsaToGsi(12), X64IsaToGsi(14));
 	}

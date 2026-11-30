@@ -305,7 +305,7 @@ TInt TVmwPool::Commit(TInt aOff, TInt aSize)
 		TInt r = Epoc::AllocPhysicalRam(n, list);
 		if (r == KErrNone)
 			{
-			r = Kern::ChunkCommitPhysical(iChunk, p << 12, n << 12, (const TUint32*)list);	// LP64: the export says TUint32*, DChunk::Commit reads TPhysAddr* (mchunk.cpp)
+			r = Kern::ChunkCommitPhysical(iChunk, p << 12, n << 12, list);
 			if (r != KErrNone)
 				Epoc::FreePhysicalRam(n, list);
 			}

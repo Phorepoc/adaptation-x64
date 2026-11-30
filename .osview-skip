@@ -1,0 +1,3 @@
+# os/ subtrees that are no source layer for the pdk build (tools/emitter/paths.py): the kernel overlays are
+# the kernel recipe's own inputs (recipes/kernel.sh lays them over the kernel source)
+kernel

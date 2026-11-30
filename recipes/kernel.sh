@@ -127,7 +127,39 @@ cc "$OBJ/b" "-DCreateLogicalDevice=CreateLogicalDevice_soundsc -DKernelModuleEnt
 cc "$OBJ/b" "" "$BRD/xk_ac97.cpp"; cc "$OBJ/b" "" "$BRD/xk_hda.cpp"; cc "$OBJ/b" "" "$BRD/xk_sound.cpp"
 # the e1000 NIC (PDD) + the real Ethernet LDD: built-in devices 1 and 2
 cc "$OBJ/b" "$MED -DCreateLogicalDevice=CreateLogicalDevice_enet" "$EKA/drivers/ethernet/d_ethernet.cpp"; cc "$OBJ/b" "$MED" "$BRD/xk_e1000.cpp"
-cc "$OBJ/b" "-DXK_LP64_MEDIA=1 -DXK_LP64_DISPLAY=1 -DXK_LP64_POWER=1 -DXK_LP64_KEYBOARD=1 -DXK_LP64_SOUND=1 -DXK_LP64_NET=1" "$X64/xk_lp64.cpp"
+# Open C pipe(): the 2010 pipe LDD (unmodified; entry points renamed) = built-in device 8, pipelib.ldd
+cc "$OBJ/b" "$MED -I $EKA/drivers/pipe -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe" "$EKA/drivers/pipe/dpipe.cpp"
+cc "$OBJ/b" "" "$BRD/xk_pipe.cpp"
+# Graphics Resource (RSgImage) + the NGA surface manager: the 2010 sg extension, sgdevice LDD (built-in device 7) and the
+# reference surface manager driver (extension + LDD, built-in device 9), unmodified, entry points renamed; started by
+# xk_sgresource.cpp. Their <sgresource/...> and <graphics/...> includes are the packages' exported headers, linked under those names.
+KSG="$SYM10/oss.FCL.sf.os.graphics/graphicsresourceservices"; KGR="${KSG%/graphicsresourceservices}"
+KSM="$SYM10/oss.FCL.sf.adapt.NokiaGraphics/graphicscompositionref/surfacemgrcommon"
+# kernel-lp64's whole-file overlays of other packages' kernel-side files (os/symbian-2010/<package>/...): the LP64 copy of a
+# source when it has one
+ov() { if [ -f "$KLP/os/symbian-2010/${1#$SYM10/}" ]; then echo "$KLP/os/symbian-2010/${1#$SYM10/}"; else echo "$1"; fi; }
+rm -rf "$OBJ/sginc" "$OBJ/sminc"; mkdir -p "$OBJ/sginc/sgresource" "$OBJ/sminc/graphics"
+for h in "$KSG"/graphicsresourceimplementation/inc/* "$KSG"/graphicsresourceinterface/inc/*; do ln -sf "$h" "$OBJ/sginc/sgresource/"; done
+for h in "$KGR"/graphicsutils/commongraphicsheaders/inc/surface*.h "$KGR"/graphicshwdrivers/surfacemgr/inc/surfacemanager.h; do ln -sf "$h" "$OBJ/sminc/graphics/"; done
+SGI="-I $KSG/graphicsresourceimplementation/inc -I $OBJ/sginc"; SMI="-I $KSM/inc -I $OBJ/sminc"
+cc "$OBJ/b" "$SGI -DInitExtension=InitExtension_sgext -DKernelModuleEntry=KernelModuleEntry_sgext" "$(ov "$KSG/graphicsresourceimplementation/src/sgextension.cpp")"
+cc "$OBJ/b" "$SGI" "$(ov "$KSG/graphicsresourceimplementation/src/sgresource.cpp")"
+cc "$OBJ/b" "$SGI -DCreateLogicalDevice=CreateLogicalDevice_sgdev -DKernelModuleEntry=KernelModuleEntry_sgdev" "$(ov "$KSG/graphicsresourceimplementation/src/sgdevice.cpp")"
+cc "$OBJ/b" "$SGI" "$(ov "$KSG/graphicsresourceimplementation/src/sgchannel.cpp")"
+cc "$OBJ/b" "$SMI -DInitExtension=InitExtension_surfmgr -DKernelModuleEntry=KernelModuleEntry_surfmgr -DCreateLogicalDevice=CreateLogicalDevice_surfmgr" "$(ov "$KSM/src/surfacemanagerdriver.cpp")"
+cc "$OBJ/b" "$SMI" "$(ov "$KSM/src/extension.cpp")"
+cc "$OBJ/b" "" "$BRD/xk_sgresource.cpp"
+# the camera (built-in devices 5 and 6): the 2010 shared-chunk camera LDD and the 2010 template PDD (a timer-driven fake
+# sensor), unmodified, entry points renamed. Their source is the board's (X64_CAMERASC, which the board recipe sets)
+CAMD="${X64_CAMERASC:?X64_CAMERASC = the 2010 camerasc source of the board (its recipes/image-x64.sh sets it)}"
+CAMP="$CAMD/bsptemplate/asspandvariant/template_variant/camerasc"; CAMI="-I $CAMD/kernel/eka/include"
+# the LDD's LP64 copy (kernel-lp64 os/kernel/eka/drivers/camerasc, the same path as in the kernel source) when there is one
+CAML="$CAMD/kernel/eka/drivers/camerasc/cameraldd.cpp"; [ -f "$KLP/os/kernel/eka/drivers/camerasc/cameraldd.cpp" ] && CAML="$KLP/os/kernel/eka/drivers/camerasc/cameraldd.cpp"
+cc "$OBJ/b" "$CAMI $MED -DCreateLogicalDevice=CreateLogicalDevice_camerasc -DKernelModuleEntry=KernelModuleEntry_camerasc -DDBufferManager=DCamBufferManager" "$CAML"
+cc "$OBJ/b" "$CAMI $MED -I $CAMP -DCreatePhysicalDevice=CreatePhysicalDevice_camerasc -DKernelModuleEntry=KernelModuleEntry_camerasc_pdd" "$CAMP/camerasc.cpp"
+cc "$OBJ/b" "$CAMI $MED -I $CAMP" "$CAMP/camerasc_sensor.cpp"
+cc "$OBJ/b" "$CAMI $MED" "$BRD/xk_camerasc.cpp"
+cc "$OBJ/b" "-DXK_LP64_MEDIA=1 -DXK_LP64_DISPLAY=1 -DXK_LP64_POWER=1 -DXK_LP64_KEYBOARD=1 -DXK_LP64_SOUND=1 -DXK_LP64_NET=1 -DXK_LP64_SGRESOURCE=1" "$X64/xk_lp64.cpp"
 cc "$OBJ/b" "$SD -DXK_TOUCH_ROTATE=${TOUCH_ROTATE:-0}" "$BRD/xk_i2ctouch.cpp"
 cc "$OBJ/b" "" "$BRD/xk_acpiec.cpp"
 [ "$fails" = 0 ] || { echo "kernel.sh: $fails board files failed (logs in $OBJ/b)"; exit 1; }

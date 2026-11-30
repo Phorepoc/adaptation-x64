@@ -44,15 +44,17 @@ void X64StartSound()				{ Skipped("sound"); }
 #ifndef XK_LP64_DISPLAY
 void X64StartVmwSvga()				{ Skipped("svga"); }
 #endif
+#ifndef XK_LP64_SGRESOURCE				// the sg + surface manager extensions: xk_sgresource.cpp
 void X64StartGraphicsResource()		{ Skipped("sgresource"); }
+#endif
 #ifndef XK_LP64_POWER					// POWER_M64: x86's xk_power.cpp
 void X64StartPower()				{ Skipped("power"); }
 #endif
 
 // kernel-lp64's ROM builder (p64rom.inc): the factory of a built-in device (a kind-3 ROM entry), by the ids the
 // 32-bit x86 ROM uses (the pdk's make_phorepoc_rom.sh --builtin-device): 1 = enet.ldd, 2 = ethernet.pdd (xk_e1000.cpp),
-// 3 = esoundsc.ldd, 4 = soundsc.pdd
-// (xk_sound.cpp), 9 = surfacemanagerdriver.ldd when the surface manager is linked in.
+// 3 = esoundsc.ldd, 4 = soundsc.pdd (xk_sound.cpp), 5 = ecamerasc.ldd, 6 = camerasc.pdd (xk_camerasc.cpp), 7 = sgdevice.ldd
+// (xk_sgresource.cpp), 8 = pipelib.ldd (xk_pipe.cpp), 9 = surfacemanagerdriver.ldd (xk_sgresource.cpp).
 // The ROM builder runs in the bootstrap, identity-mapped, before the kernel's own addresses are: this function is
 // linked into the bootstrap (.boot.hook, ekern.lds) and only returns the factories' kernel addresses (-mcmodel=large
 // immediates; no jump table: GCC turns even an if chain of 5 ids into one, and it would sit in the kernel's .rodata).
@@ -60,6 +62,10 @@ extern "C" DLogicalDevice* X64CreateLdd_enet() __attribute__((weak));
 extern "C" DPhysicalDevice* X64CreatePdd_e1000() __attribute__((weak));
 extern "C" DLogicalDevice* X64CreateLdd_soundsc() __attribute__((weak));
 extern "C" DPhysicalDevice* X64CreatePdd_sound() __attribute__((weak));
+extern "C" DLogicalDevice* X64CreateLdd_camerasc() __attribute__((weak));
+extern "C" DPhysicalDevice* X64CreatePdd_camerasc() __attribute__((weak));
+extern "C" DLogicalDevice* X64CreateLdd_sgdevice() __attribute__((weak));
+extern "C" DLogicalDevice* X64CreateLdd_pipe() __attribute__((weak));
 DLogicalDevice* CreateLogicalDevice_surfmgr() __attribute__((weak));
 extern "C" __attribute__((section(".boot.hook"), noinline, optimize("no-jump-tables"))) TLinAddr Lp64BuiltinDevice(TUint32 aId)
 	{
@@ -67,6 +73,10 @@ extern "C" __attribute__((section(".boot.hook"), noinline, optimize("no-jump-tab
 	if (aId == 2) return (TLinAddr)&X64CreatePdd_e1000;
 	if (aId == 3) return (TLinAddr)&X64CreateLdd_soundsc;
 	if (aId == 4) return (TLinAddr)&X64CreatePdd_sound;
+	if (aId == 5) return (TLinAddr)&X64CreateLdd_camerasc;
+	if (aId == 6) return (TLinAddr)&X64CreatePdd_camerasc;
+	if (aId == 7) return (TLinAddr)&X64CreateLdd_sgdevice;
+	if (aId == 8) return (TLinAddr)&X64CreateLdd_pipe;
 	if (aId == 9) return (TLinAddr)&CreateLogicalDevice_surfmgr;
 	return 0;
 	}

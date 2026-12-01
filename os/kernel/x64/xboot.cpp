@@ -91,6 +91,13 @@ static void Fill32(TUint32 aPhys, TUint32 aSize, TUint32 aVal)
  * Physical page allocator: bump, upward from the base of the RAM bank
  ******************************************************************************/
 static TUint32 BankBase, BankEnd, AllocNext;
+// the further RAM banks (2026-12-01): every other available run of the multiboot2 map above bank 0 -- the RAM above the
+// PCI hole (above 4 GB on a VM or PC with more than ~3 GB). Until then the boot took bank 0 alone and clamped it at 2 GB
+// (the x32 kernel's TInt iTotalRamSize); the LP64 kernel's SRamBank / iTotalRamSize / TPhysAddr are 64-bit. Boot
+// allocations stay in bank 0 (identity-mapped); the kernel's RAM allocator gets the others.
+const TInt KMaxExtraBanks = 6;
+static TUint64 ExtraBase[KMaxExtraBanks], ExtraEnd[KMaxExtraBanks];
+static TInt ExtraBanks;
 
 static TUint32 AllocPages(TUint aCount)
 	{
@@ -234,6 +241,41 @@ static TUint32 RamTopFromMultiboot(TUint32 aInfo, TUint32 aFrom)
 		}
 	if (top <= aFrom)
 		Die("no RAM above the ROM image");
+	// the other available runs above bank 0's top, merged, chunk-aligned (the memory model's bank granule)
+	if (mmap && mmap[2] >= 24)
+		{
+		const TUint32 n = (mmap[1] - 16) / mmap[2];
+		TUint64 from = top;
+		for (;;)
+			{
+			TUint64 lo = ~0ull;							// the lowest run starting at or above from
+			for (TUint32 i = 0; i < n; ++i)
+				{
+				const TUint32* e = (const TUint32*)((TUint8*)mmap + 16 + i*mmap[2]);
+				const TUint64 base = e[0] | ((TUint64)e[1] << 32), end = base + (e[2] | ((TUint64)e[3] << 32));
+				if (e[4] == 1 && end > from && (base > from ? base : from) < lo)
+					lo = base > from ? base : from;
+				}
+			if (lo == ~0ull)
+				break;
+			TUint64 hi = lo;
+			for (TBool grew = ETrue; grew; )
+				{
+				grew = EFalse;
+				for (TUint32 i = 0; i < n; ++i)
+					{
+					const TUint32* e = (const TUint32*)((TUint8*)mmap + 16 + i*mmap[2]);
+					const TUint64 base = e[0] | ((TUint64)e[1] << 32), end = base + (e[2] | ((TUint64)e[3] << 32));
+					if (e[4] == 1 && base <= hi && end > hi)
+						{ hi = end; grew = ETrue; }
+					}
+				}
+			from = hi;
+			const TUint64 b = (lo + KChunkMask) & ~(TUint64)KChunkMask, t = hi & ~(TUint64)KChunkMask;
+			if (t > b && ExtraBanks < KMaxExtraBanks)
+				{ ExtraBase[ExtraBanks] = b; ExtraEnd[ExtraBanks] = t; ++ExtraBanks; }
+			}
+		}
 	return (TUint32)top;
 	}
 
@@ -426,15 +468,17 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	const TUint32 filesEnd = (TUint32)((SYMVAL(__romfiles_phys) + SYMVAL(__romfiles_size) + KPageMask) & ~(TLinAddr)KPageMask);
 	const TUint32 rootPhys = (SYMVAL(__romfiles_size) && filesEnd > romPhys + romSize) ? filesEnd : romPhys + romSize;	// 2 pages per CPU, NOT in the RAM bank
 	TUint32 ramTop = RamTopFromMultiboot(aMultibootInfo, rootPhys + (KX64MaxCpus*2+KX64RootExtra)*KPageSize) & ~(TUint32)KChunkMask;
-	// iTotalRamSize (and much of the kernel's RAM arithmetic) is a TInt, TPhysAddr 32 bits: below 2 GiB.
-	// More needs the LP64 kernel (64-bit TPhysAddr) -- the port notes.
-	if (ramTop > 0x7FE00000u)
-		ramTop = 0x7FE00000u;
 	Zero(rootPhys, (KX64MaxCpus*2+KX64RootExtra)*KPageSize);	// PHOREPOC x64 LP64: + kernel PDPT + low PD
 	BankBase = (rootPhys + (KX64MaxCpus*2+KX64RootExtra)*KPageSize + KChunkMask) & ~(TUint32)KChunkMask;
 	BankEnd = ramTop;
 	AllocNext = BankBase;
 	Trace("RAM bank base", BankBase); Trace("RAM bank end", BankEnd);
+	TUint64 extraBytes = 0;
+	for (TInt b = 0; b < ExtraBanks; ++b)
+		{
+		Trace("RAM bank (more) base", ExtraBase[b]); Trace("RAM bank (more) end", ExtraEnd[b]);
+		extraBytes += ExtraEnd[b] - ExtraBase[b];
+		}
 
 	// ---- InitMemMapSystem: page directory, PT0 self-mapping the page-table window, PD mapped.
 	KernPd = (TEntry*)(TLinAddr)AllocPages(KPageDirectorySize>>KPageShift);			// PHOREPOC x64 LP64: ASID 0 PD
@@ -456,7 +500,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	// PHOREPOC x64 LP64: the APICs and the root area live in the fixed low PD (below), not in the memory model
 
 	// ---- kernel .data/.bss + initial thread stack + initial heap, contiguous at iKernDataAddress.
-	TUint32 heap = ((ramTop-BankBase)>>(KPageShift-1)) + 24*1024;		// ~2 bytes per RAM page + 24K
+	TUint32 heap = (TUint32)(((ramTop-BankBase+extraBytes)>>(KPageShift-1)) + 24*1024);		// ~2 bytes per RAM page + 24K
 	if (heap < KHeapSizeMin)
 		heap = KHeapSizeMin;
 	heap = (heap+KPageMask)&~KPageMask;
@@ -471,15 +515,23 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	// ---- bank lists (CPU page), then the SPageInfo array: one page of 32-byte records per
 	// 128 RAM pages; bit n of KPageInfoMap set <=> page n of the array exists.
 	SRamBank* ram = (SRamBank*)(TLinAddr)(superPhys+KRamTableOffset);
-	ram[0].iBase = BankBase; ram[0].iSize = BankEnd-BankBase;		// [1] = {0,0} ends RAM; [2] = {0,0} ends reserved
+	ram[0].iBase = BankBase; ram[0].iSize = BankEnd-BankBase;		// then the further banks; {0,0} ends RAM, the next {0,0} reserved
+	for (TInt b = 0; b < ExtraBanks; ++b)
+		{ ram[1+b].iBase = ExtraBase[b]; ram[1+b].iSize = ExtraEnd[b]-ExtraBase[b]; }
 	SRomBank* rom = (SRomBank*)(TLinAddr)(superPhys+KRomTableOffset);
 	rom[0].iBase = romPhys; rom[0].iSize = romSize; rom[0].iLinBase = romLin;	// [1] = 0 terminator
 	const TUint32 mapPhys = AllocAndMap(KPageInfoMap, KPageSize, KPermKernel);
 	const TUint blockShift = 24-KPageInfoShift;
-	TUint first = BankBase>>blockShift, last = (BankEnd-1)>>blockShift;
-	for (TUint n=first; n<=last; ++n)
-		((TUint8*)(TLinAddr)mapPhys)[n>>3] |= (TUint8)(1u<<(n&7));
-	AllocAndMap(KPageInfoLinearBase+(first<<KPageShift), (last-first+1)<<KPageShift, KPermKernel);
+	for (TInt b = -1; b < ExtraBanks; ++b)
+		{
+		const TUint64 lo = b < 0 ? BankBase : ExtraBase[b], hi = b < 0 ? BankEnd : ExtraEnd[b];
+		const TUint first = (TUint)(lo>>blockShift), last = (TUint)((hi-1)>>blockShift);
+		if (KPageInfoLinearBase + ((TLinAddr)(last+1)<<KPageShift) > KPageInfoLinearEnd || (last>>3) >= KPageSize)
+			Die("RAM beyond the page-info window");
+		for (TUint n=first; n<=last; ++n)
+			((TUint8*)(TLinAddr)mapPhys)[n>>3] |= (TUint8)(1u<<(n&7));
+		AllocAndMap(KPageInfoLinearBase+((TLinAddr)first<<KPageShift), (last-first+1)<<KPageShift, KPermKernel);
+		}
 
 	// ---- the ROM header + image records, written through the physical alias of the ROM.
 	TRomHeader& rh = *(TRomHeader*)(TLinAddr)romPhys;
@@ -702,7 +754,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	// ---- super page
 	SSuperPageBase& sp = *(SSuperPageBase*)(TLinAddr)superPhys;
 	sp.iTotalRomSize = romSize;
-	sp.iTotalRamSize = BankEnd-BankBase;
+	sp.iTotalRamSize = BankEnd-BankBase+extraBytes;
 	sp.iPageDir = KPageDirectoryBase;
 	sp.iRamBootData = KSuperPageLinAddr+KRamTableOffset;
 	sp.iRomBootData = KSuperPageLinAddr+KRomTableOffset;

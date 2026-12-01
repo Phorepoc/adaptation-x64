@@ -112,7 +112,25 @@ cc "$OBJ/b" "-DKernelModuleEntry=X64ExstartEntry -DInitExtension=X64ExstartInit"
 MED="-I $EKA/drivers/locmedia -I $EKA/drivers/locmedia/traces -I $EKA/include/drivers"
 cc "$OBJ/b" "$MED -DInitExtension=InitExtension_locmedia -DKernelModuleEntry=KernelModuleEntry_locmedia -DCreateLogicalDevice=CreateLogicalDevice_locmedia" "$EKA/drivers/locmedia/locmedia.cpp"
 cc "$OBJ/b" "$MED" "$EKA/drivers/locmedia/dmasupport.cpp"
-cc "$OBJ/b" "$MED -DInitExtension=InitExtension_medint -DKernelModuleEntry=KernelModuleEntry_medint -DCreatePhysicalDevice=CreatePhysicalDevice_medint" "$EKA/drivers/medint/iram.cpp"
+# With no disk the RAM drive is C:, and S60's start-up refuses a RAM user drive: SSM's pre-UI list runs customcmds'
+# CheckUserDrive (ordinal 13, critical), which completes KErrNotFound for EMediaRam -> the Fail policy -> a boot that
+# idles with no window server. As on the 32-bit PC and the ARM boards: a copy of iram.cpp reports a fixed-size disk --
+# EMediaHardDisk, C: grown to RAMC_MB (default 128) at creation, no variable-size attribute, no erase-block size (FAT
+# aligned its data area to MaxSize and left no free clusters). RAMC_DISK=0 = the unmodified RAM drive.
+IRAM="$EKA/drivers/medint/iram.cpp"
+if [ "${RAMC_DISK:-1}" = 1 ]; then
+  RC=$(( ${RAMC_MB:-128} << 20 ))
+  sed -e "s/caps.iType=EMediaRam;/caps.iType=EMediaHardDisk;/" \
+      -e "s/TInt size=TInternalRamDrive::Size();/TInternalRamDrive::Wait(); if (TInternalRamDrive::Size() < $RC) TInternalRamDrive::Adjust($RC); TInternalRamDrive::Signal(); TInt size=TInternalRamDrive::Size();/" \
+      -e "s/caps.iEraseBlockSize=TInternalRamDrive::MaxSize();/caps.iEraseBlockSize=0;/" \
+      -e "s/caps.iMediaAtt=KMediaAttVariableSize|KMediaAttFormattable;/caps.iMediaAtt=KMediaAttFormattable;/" \
+      "$IRAM" > "$OBJ/b/iram_disk.cpp"
+  for k in "caps.iType=EMediaHardDisk;" "Adjust($RC)" "caps.iEraseBlockSize=0;" "caps.iMediaAtt=KMediaAttFormattable;"; do
+    grep -qF "$k" "$OBJ/b/iram_disk.cpp" || { echo "kernel.sh: iram.cpp copy: '$k' not applied" >&2; exit 1; }
+  done
+  IRAM="$OBJ/b/iram_disk.cpp"
+fi
+cc "$OBJ/b" "$MED -I $EKA/drivers/medint -DInitExtension=InitExtension_medint -DKernelModuleEntry=KernelModuleEntry_medint -DCreatePhysicalDevice=CreatePhysicalDevice_medint" "$IRAM"
 cc "$OBJ/b" "$MED" "$BRD/xk_media.cpp"; cc "$OBJ/b" "$MED" "$BRD/xk_ata.cpp"; cc "$OBJ/b" "" "$BRD/xk_ahci.cpp"
 cc "$OBJ/b" "$MED -DKernelModuleEntry=KernelModuleEntry_ecomm -DCreateLogicalDevice=CreateLogicalDevice_ecomm" "$EKA/drivers/ecomm/d_comm.cpp"
 cc "$OBJ/b" "$MED -I $BRD/media -I $SY/serial -DKernelModuleEntry=KernelModuleEntry_uart -DCreatePhysicalDevice=CreatePhysicalDevice_uart" "$BRD/xk_comm.cpp"

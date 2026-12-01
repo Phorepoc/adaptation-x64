@@ -78,15 +78,19 @@ extern "C" void* __dso_handle = 0;
 extern "C" int __cxa_atexit(void (*)(void*), void*, void*) { return 0; }
 
 /* =====================================================================
- *  Spin locks  (real: test-and-set on iLock; x86 LOCK RMW is a full fence)
+ *  Spin locks  (real: test-and-TEST-and-set on iLock; x86 LOCK RMW is a full fence)
  *  Order checking is a debug-only nicety and is elided here.
+ *  A waiter spins on a plain load and tries the exchange only when the lock reads free, as the arm64 port: there a
+ *  continuous exchange loop livelocked an LL/SC atomic in the lock's cache line (TheScheduler.iIdleSpinLock held,
+ *  iCpusNotIdle beside it; every CPU froze). x86 LOCK XCHG always progresses, but the loop still bounced the line.
  * ===================================================================== */
 EXPORT_C TSpinLock::TSpinLock(TUint /*aOrder*/) { iLock = 0; }
 
 static inline void spin_acquire(volatile TUint64& l)
     {
     while (__atomic_exchange_n(&l, 1, __ATOMIC_ACQUIRE))
-        __asm__ __volatile__("pause");
+        while (__atomic_load_n(&l, __ATOMIC_RELAXED))
+            __asm__ __volatile__("pause");
     }
 static inline void spin_release(volatile TUint64& l)
     { __atomic_store_n(&l, 0, __ATOMIC_RELEASE); }

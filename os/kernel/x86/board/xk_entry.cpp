@@ -470,10 +470,42 @@ void X64StartGraphicsResource();	// xk_sgresource.cpp: the sg extension (RSgImag
 void X64ArmThreadDump();			// xk_threaddump.cpp: make_ekern.sh DUMP=<s>
 void X64StartPower();				// xk_power.cpp: power controller + handler, ACPI off / reset
 
+// Every RAM bank the boot handed over (xboot.cpp; above 4 GB too) is checked once: the last page of each is claimed
+// through the kernel's RAM allocator (so the allocator manages it and it is free), mapped, written, read back and freed.
+// One line per bank -- a bank the allocator does not own, or that does not hold data, shows here and not as a later
+// fault in whatever drew that page.
+static void X64RamBankCheck()
+	{
+	const SRamBank* b = (const SRamBank*)TheSuperPage().iRamBootData;
+	for (TInt i = 0; b[i].iSize; ++i)
+		{
+		const TPhysAddr p = b[i].iBase + b[i].iSize - KPageSize;
+		TInt r = Epoc::ClaimPhysicalRam(p, KPageSize), rw = KErrGeneral;
+		if (r == KErrNone)
+			{
+			DPlatChunkHw* ch = 0;
+			r = DPlatChunkHw::New(ch, p, KPageSize, EMapAttrSupRw | EMapAttrFullyBlocking);
+			if (r == KErrNone)
+				{
+				volatile TUint32* v = (volatile TUint32*)ch->LinearAddress();
+				const TUint32 k = 0x5A17C0DEu ^ (TUint32)i;
+				v[0] = k; v[KPageSize / 4 - 1] = ~k;
+				rw = (v[0] == k && v[KPageSize / 4 - 1] == ~k) ? KErrNone : KErrCorrupt;
+				ch->Close(NULL);
+				}
+			Epoc::FreePhysicalRam(p, KPageSize);
+			}
+		Kern::Printf("[ram] bank %d: %lx..%lx (%d MB), last page claim r %d, write/read %s", i, (TUint64)b[i].iBase,
+			(TUint64)(b[i].iBase + b[i].iSize), (TInt)(b[i].iSize >> 20), r, rw == KErrNone ? "ok" : "FAILED");
+		}
+	Kern::Printf("[ram] total %d MB", (TInt)(TheSuperPage().iTotalRamSize >> 20));
+	}
+
 extern "C" TInt X64ExtensionEntry(TInt aReason)
 	{
 	if (aReason != KModuleEntryReasonExtensionInit1)
 		return KErrNone;
+	X64RamBankCheck();
 	X64StartPower();					// before the drivers -- SSM off/restart need it
 	X64StartMediaExtensions();
 	X64StartDisplay();

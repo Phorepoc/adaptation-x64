@@ -85,9 +85,13 @@ for tu in $TUS; do
   cc "$OBJ/k" "" "$EKA/$tu"
 done
 for spec in nklib.cpp:nkern nkern.cpp:nkernsmp nkerns.cpp:nkernsmp sched.cpp:nkernsmp dfcs.cpp:nkernsmp \
-            nk_timer.cpp:nkernsmp nk_irq.cpp:nkernsmp nk_bal.cpp:nkernsmp; do
+            nk_timer.cpp:nkernsmp nk_irq.cpp:nkernsmp; do
   cc "$OBJ/k" "" "$EKA/${spec##*:}/${spec%%:*}"
 done
+# the load balancer: core's fixed copy, as the 32-bit boards compile it (ReBalance's heavy-thread share clamped to 0..n;
+# the stock file runs its queue empty into __crash() once a CPU is overloaded)
+cp "$PHOREPOC_CORE/os/toolchain/shims/nkernsmp_board/nk_bal.cpp" "$EKA/nkernsmp/nk_bal.cpp"
+cc "$OBJ/k" "" "$EKA/nkernsmp/nk_bal.cpp"
 BCXX=$(echo "$CXX" | sed 's/-masm=intel//')
 for b in x64s_atomics x64s_ncutils x64s_ncsched; do
   [ -f "$PORT/x64smp/$b.cpp" ] || continue

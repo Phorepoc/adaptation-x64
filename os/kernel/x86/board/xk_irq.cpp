@@ -58,6 +58,11 @@ TBool X64_DebugNmi = XK_DEBUG_NMI;		// make_ekern.sh NMI=1: the SMP watchdog NMI
 // when built NMI=1 (make_ekern.sh), NMI it so the early-trap reporter prints WHERE -- that halts the
 // machine, so it is opt-in.
 static volatile TUint32 CpuTicks[KMaxCpus];
+// An idle AP stops its local-APIC timer (NKIdle, x64s_ncutils.cpp): its tick only ages the running thread's timeslice
+// and feeds this watchdog, and an idle CPU has neither to do; IPIs and device interrupts still wake it. Without this
+// every vCPU took 1000 timer exits a second while idle (VirtualBox: ~15 % of a host core per idle vCPU). Cpu 0 keeps
+// its tick: it drives NTimerQ.
+static volatile TUint8 ApTickStopped[KMaxCpus];
 static void SmpWatchdog(TSubScheduler& aSS)
 	{
 	static TUint32 lastSeen[KMaxCpus], stalled[KMaxCpus], fired[KMaxCpus];
@@ -67,6 +72,8 @@ static void SmpWatchdog(TSubScheduler& aSS)
 	if (ncpus < 2 || !TimerQReady)
 		return;
 	const TInt v = (me+1) % ncpus;				// my neighbour
+	if (ApTickStopped[v])						// asleep in NKIdle with its timer stopped: not stuck
+		{ lastSeen[me] = CpuTicks[v]; stalled[me] = 0; return; }
 	if (CpuTicks[v] != lastSeen[me])
 		{ lastSeen[me] = CpuTicks[v]; stalled[me] = 0; return; }
 	if (fired[v] || ++stalled[me] < 3000)
@@ -551,6 +558,22 @@ extern "C" TUint32 X64_NanoWaitCalibration()
 					(TInt)((t1-t0)/1000), (TInt)((t2-t1)/1000), acc & 1);
 	}
 	return (TUint32)ps;
+	}
+
+extern "C" void X64_IdleTickStop(TInt aCpu)		// NKIdle, interrupts off
+	{
+	if (aCpu == 0 || !LapicCountsPerMs)
+		return;
+	ApTickStopped[aCpu] = 1;
+	LapicWr(0x380, 0);						// initial count 0 stops the timer
+	}
+
+extern "C" void X64_IdleTickStart(TInt aCpu)	// NKIdle after the wake, interrupts off
+	{
+	if (aCpu == 0 || !ApTickStopped[aCpu])
+		return;
+	LapicWr(0x380, LapicCountsPerMs);		// periodic again from a full period
+	ApTickStopped[aCpu] = 0;
 	}
 
 extern "C" void X64_StartApTick()

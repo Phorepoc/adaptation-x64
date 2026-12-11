@@ -40,6 +40,7 @@ static TBool TheBacklightOff;
 static void LightsChanged();
 
 static TLinAddr ScreenAddress();			// the shadow screen, when there is one
+static TInt DisplayMemoryHandle(TAny* a1);	// EDisplayHalGetDisplayMemoryHandle (NGA): a chunk over the shadow screen
 static TInt ScreenPitch();
 
 // the SCREEN the HAL reports may be a centred sub-rectangle of the framebuffer -- S60's
@@ -78,9 +79,21 @@ enum { EDisplayHalPhoreActive = 0x7101, EDisplayHalPhoreRequest = 0x7102, EDispl
 	// publisher turns the screen's framebuffer tile off (a1 = 0) / on (1); and waits for damage instead of polling (a1 =
 	// TRequestStatus*, a2 = the generation it has seen; a1 = NULL cancels)
 	EDisplayHalPhoreUpdate = 0x7104, EDisplayHalPhoreTile = 0x7105, EDisplayHalPhoreDamageNotify = 0x7106 };
+// Screen 0 (DisplayHal) has no damage functions, so its 0x7103 is what the 32-bit PC kernel's is (adaptation-x32 86db6bd): the
+// display turns. WSERV draws a rotated screen mode into the shadow screen rotated (the classic draw device's SetOrientation, or
+// the NGA composition back end), and tells the display its orientation through it
+// (CFbsDrawDevice::TOrientation: 0 normal, 1 rotated 90, 3 rotated 270). The display then turns its own mode (the framebuffer
+// becomes the shadow's height x width) and the flusher copies the shadow turned back, so the picture is upright in a window
+// of the mode's shape. The shadow, WSERV's address, pitch and size never change; the pointer is mapped back into shadow
+// pixels (X64FbToScreen). Not with virtual screens (their tiles sit beside screen 0 unturned) nor DYNRES.
+enum { EDisplayHalPhoreRotate = 0x7103 };
+TInt X64Rot;								// the shadow's orientation as the display undoes it: 0, 1 or 3
+static TInt TheRotWanted;
 void X64DisplayRequestMode(TInt aW, TInt aH);
 TInt X64ScreenW, X64ScreenH;				// what the HAL reports (the i8042 mouse area follows it)
 TInt X64ActiveW, X64ActiveH;				// the part of it that is on the display (the whole of it unless XK_DYNRES)
+static inline TInt DispW() { return X64Rot ? X64ScreenH : X64ScreenW; }		// screen 0 as the display shows it
+static inline TInt DispH() { return X64Rot ? X64ScreenW : X64ScreenH; }
 static TInt TheDisplayGen;					// counts the active-size changes (clients poll it)
 // The display-change notification: the generation, published as a P&S property (system category, key KPhDisplayGenKey
 // of phhal.h) each time the active size changes, so a follower (core's phedispmode) waits on it instead of polling the HAL.
@@ -235,6 +248,8 @@ static TInt DisplayHal(TAny*, TInt aFunction, TAny* a1, TAny* a2)
 		TheBacklightOff = !a1;
 		LightsChanged();
 		return KErrNone;
+	case EDisplayHalGetDisplayMemoryHandle:
+		return DisplayMemoryHandle(a1);
 	case EDisplayHalBacklightOn:
 		{
 		TInt v = !TheBacklightOff;
@@ -270,6 +285,12 @@ static TInt DisplayHal(TAny*, TInt aFunction, TAny* a1, TAny* a2)
 	case EDisplayHalPhoreRequest:
 		X64DisplayRequestMode((TInt)(TLinAddr)a1, (TInt)(TLinAddr)a2);
 		return KErrNone;
+	case EDisplayHalPhoreRotate:
+		{
+		extern void X64DisplayRotate(TInt aOrientation);
+		X64DisplayRotate((TInt)(TLinAddr)a1);
+		return KErrNone;
+		}
 	case EDisplayHalWsRegisterSwitchOnScreenHandling:
 	case EDisplayHalWsSwitchOnScreen:
 		return KErrNone;
@@ -483,6 +504,9 @@ static void Bandwidth(const char* aWhat, volatile TUint32* aBuf, TInt aBytes, TI
 static const TInt KFlushMs = 20;
 static DPlatChunkHw* TheScreenChunk;		// user-RW, cached: what the HAL hands out in shadow mode
 static TUint32* TheScreen;
+static TPhysAddr TheScreenPhys;				// the shadow's pages (EDisplayHalGetDisplayMemoryHandle commits a chunk over them)
+static TInt TheScreenBytes;
+static DMutex* TheMemMutex;				// serialises the first EDisplayHalGetDisplayMemoryHandle calls (made with the shadow)
 static TUint32* TheMirror;					// supervisor copy of what the framebuffer shows of the screen
 static TDfcQue* TheFlushQ;
 static TUint32 TheFlushes, TheFlushedRows;
@@ -539,6 +563,8 @@ static NTimer TheFlushTimer(FlushTimerIsr, NULL);
 static TDfc TheFlushDfc(FlushDfcFn, NULL, 1);
 static void ModeDfcFn(TAny*);								// a host resize, on the same queue
 static TDfc TheModeDfc(ModeDfcFn, NULL, 2);
+static void RotDfcFn(TAny*);								// the display turns (EDisplayHalPhoreRotate), on the same queue
+static TDfc TheRotDfc(RotDfcFn, NULL, 2);
 
 static void FlushTimerIsr(TAny*)
 	{
@@ -617,9 +643,15 @@ static inline TUint32 ScreenPixelAt(TInt aX, TInt aY)
 	const TInt x = aX - X64ScreenOx, y = aY - X64ScreenOy;
 	if (x < 0 || y < 0)
 		return 0;
-	const TInt sx = x / X64Scale, sy = y / X64Scale;
-	if (sx < X64ScreenW && sy < X64ScreenH)
+	TInt sx = x / X64Scale, sy = y / X64Scale;
+	if (sx < DispW() && sy < DispH())
+		{
+		if (X64Rot == 1)
+			{ const TInt t = sx;  sx = X64ScreenW - 1 - sy;  sy = t; }
+		else if (X64Rot == 3)
+			{ const TInt t = sx;  sx = sy;  sy = X64ScreenH - 1 - t; }
 		return Shade(TheScreen[sy*ScreenWpl() + sx]);
+		}
 #if XK_VSCREENS
 	for (TInt i=1; i<=TheVScreenCount; ++i)
 		{
@@ -741,6 +773,25 @@ static void FlushDfcFn(TAny*)
 			continue;
 		while (src[last] == m[last])
 			--last;
+		if (X64Rot)
+			{
+			// shadow (x, y) -> display (dx, dy): rotation 1 = (y, W-1-x), rotation 3 = (H-1-y, x)
+			const TInt dx = X64Rot == 1 ? y : X64ScreenH - 1 - y;
+			for (TInt x=first; x<=last; ++x)
+				{
+				const TUint32 p = Shade(m[x] = src[x]);
+				const TInt dy = X64Rot == 1 ? X64ScreenW - 1 - x : x;
+				volatile TUint32* blk = origin + dy*s*wpl + dx*s;
+				for (TInt k=0; k<s; ++k)
+					for (TInt j=0; j<s; ++j)
+						blk[k*wpl + j] = p;
+				}
+			const TInt dy0 = X64Rot == 1 ? X64ScreenW - 1 - last : first, dy1 = X64Rot == 1 ? X64ScreenW - 1 - first : last;
+			MarkDirty(X64ScreenOx + dx*s, X64ScreenOy + dy0*s, X64ScreenOx + (dx + 1)*s, X64ScreenOy + (dy1 + 1)*s);
+			++TheFlushedRows;
+			underCursor = ETrue;
+			continue;
+			}
 		volatile TUint32* row = origin + y*s*wpl;
 		MarkDirty(X64ScreenOx + first*s, X64ScreenOy + y*s, X64ScreenOx + (last + 1)*s, X64ScreenOy + (y + 1)*s);
 		if (s == 1)
@@ -878,6 +929,12 @@ static TInt StartShadow()
 		r = DPlatChunkHw::New(TheScreenChunk, phys, size, EMapAttrUserRw | EMapAttrCachedMax);
 	if (r != KErrNone)
 		return r;
+	TheScreenPhys = phys;
+	TheScreenBytes = size;
+	_LIT(KMemMutexName, "DisplayMem");
+	r = Kern::MutexCreate(TheMemMutex, KMemMutexName, KMutexOrdGeneral0);
+	if (r != KErrNone)
+		return r;
 	TheScreen = (TUint32*)TheScreenChunk->LinearAddress();
 	TheMirror = (TUint32*)Kern::Alloc(size);
 	if (!TheMirror)
@@ -891,9 +948,64 @@ static TInt StartShadow()
 		return r;
 	TheFlushDfc.SetDfcQ(TheFlushQ);
 	TheModeDfc.SetDfcQ(TheFlushQ);
+	TheRotDfc.SetDfcQ(TheFlushQ);
 	TheFlushNowDfc.SetDfcQ(TheFlushQ);
 	TheFlushTimer.OneShot(NKern::TimerTicks(KFlushMs));
 	return KErrNone;
+	}
+
+// EDisplayHalGetDisplayMemoryHandle: the NGA stack (openwfsupport surfacestream.cpp, the GCE screen driver's direct screen
+// access, the board's composition back end) wants an RChunk over the screen
+// pixels. The shadow is a DPlatChunkHw, which has no DChunk to hand out, so a shared kernel chunk is committed over the SAME
+// physical pages with the same (cached) attributes: what is written through it is what the flusher shows, and there is no
+// second copy. One chunk for the life of the boot, made by the first call (WSERV's start, one thread); each call opens a
+// handle for the caller's process (to a1). As the 32-bit PC kernel's (adaptation-x32 33e46cc); without it libWFC's display
+// back end leaves and an x64 NGA image's WSERV dies on the missing screen context.
+static DChunk* TheMemChunk;
+static TInt DisplayMemoryHandle(TAny* a1)
+	{
+	if (!TheScreenChunk || !TheMemMutex)
+		return KErrNotSupported;					// no shadow (a fast 1:1 framebuffer): no RAM of ours to hand out
+	NKern::ThreadEnterCS();
+	TInt r = KErrNone;
+	Kern::MutexWait(*TheMemMutex);
+	if (!TheMemChunk)
+		{
+		TChunkCreateInfo info;
+		info.iType = TChunkCreateInfo::ESharedKernelMultiple;
+		info.iMaxSize = TheScreenBytes;
+		info.iMapAttr = (TUint)EMapAttrCachedMax;
+		info.iOwnsMemory = EFalse;					// the pages stay the shadow's
+		info.iDestroyedDfc = NULL;
+		DChunk* c = NULL;
+		TLinAddr lin;
+		TUint32 attr;
+		r = Kern::ChunkCreate(info, c, lin, attr);
+		if (r == KErrNone)
+			{
+			r = Kern::ChunkCommitPhysical(c, 0, TheScreenBytes, TheScreenPhys);
+			if (r != KErrNone)
+				Kern::ChunkClose(c);
+			else
+				{
+				TheMemChunk = c;
+				Kern::Printf("[display] memory handle: a chunk over the shadow screen, %d bytes", TheScreenBytes);
+				}
+			}
+		if (r != KErrNone)
+			Kern::Printf("[display] memory handle: no chunk over the shadow screen (%d)", r);
+		}
+	if (r == KErrNone)
+		{
+		const TInt h = Kern::MakeHandleAndOpen(NULL, TheMemChunk);
+		if (h < 0)
+			r = h;
+		else
+			kumemput32(a1, &h, sizeof(h));
+		}
+	Kern::MutexSignal(*TheMemMutex);
+	NKern::ThreadLeaveCS();
+	return r;
 	}
 
 // the screen memory the HAL reports: the shadow when there is one, else the framebuffer itself
@@ -989,8 +1101,8 @@ static void PlaceScreen()
 	TheScreenOffset = 0;
 	return;
 #endif
-	X64ScreenOx = (TheFb.iWidth - X64ScreenW * X64Scale) / 2;
-	X64ScreenOy = (TheFb.iHeight - X64ScreenH * X64Scale) / 2;
+	X64ScreenOx = (TheFb.iWidth - DispW() * X64Scale) / 2;
+	X64ScreenOy = (TheFb.iHeight - DispH() * X64Scale) / 2;
 #if XK_VSCREENS
 	// screen 0 and the virtual screens side by side, the row centred
 	X64ScreenOx = Max(0, ((TInt)TheFb.iWidth - (1 + XK_VSCREENS) * X64ScreenW * X64Scale) / 2);
@@ -1026,7 +1138,7 @@ static void ModeDfcFn(TAny*)
 	// the display takes the asked size (up to the shadow screen's), 1:1; the shadow keeps its size
 	const TInt w = Min(Max(TheReqW, 320), X64ScreenW), h = Min(Max(TheReqH, 200), X64ScreenH);
 #else
-	const TInt w = Max(TheReqW, X64ScreenW), h = Max(TheReqH, X64ScreenH);	// never smaller than the phone
+	const TInt w = Max(TheReqW, DispW()), h = Max(TheReqH, DispH());	// never smaller than the phone (as the display shows it)
 #endif
 	if (w * h * 4 > KFbMapMax || (w == (TInt)TheFb.iWidth && h == (TInt)TheFb.iHeight))
 		return;
@@ -1039,7 +1151,7 @@ static void ModeDfcFn(TAny*)
 	if (TheGenPropDefined)
 		TheGenProp.Set(TheDisplayGen);				// (the DFC thread: thread context)
 #else
-	X64Scale = Max(1, Min(X64FbW / X64ScreenW, X64FbH / X64ScreenH));
+	X64Scale = Max(1, Min(X64FbW / DispW(), X64FbH / DispH()));
 #endif
 	PlaceScreen();
 	memclr((TAny*)TheFbChunk->LinearAddress(), TheFb.iPitch * TheFb.iHeight);
@@ -1047,6 +1159,53 @@ static void ModeDfcFn(TAny*)
 	TheDrawnX = TheDrawnY = -1;						// the cursor's saved background is gone too
 	Kern::Printf("[display] host resize: %dx%d asked -> framebuffer %dx%d, screen x%d at (%d,%d)",
 					TheReqW, TheReqH, X64FbW, X64FbH, X64Scale, X64ScreenOx, X64ScreenOy);
+	}
+
+// the display's orientation changes: the mode turns (the same scale), the screen is placed again and repainted. On the
+// flusher's queue, as a host resize
+void X64DisplayRotate(TInt aOrientation)
+	{
+	const TInt r = (aOrientation == 1 || aOrientation == 3) ? aOrientation : 0;
+	if (!TheScreenChunk || XK_DYNRES || XK_VSCREENS)
+		return;
+	TheRotWanted = r;
+	TheRotDfc.Enque();
+	}
+
+static void RotDfcFn(TAny*)
+	{
+	if (TheRotWanted == X64Rot)
+		return;
+	const TInt s = X64Scale;
+	X64Rot = TheRotWanted;
+	const TInt w = DispW() * s, h = DispH() * s;
+	if (w * h * 4 <= KFbMapMax)
+		SetMode(w, h);
+	X64FbW = TheFb.iWidth;  X64FbH = TheFb.iHeight;
+	X64Scale = Max(1, Min(X64FbW / DispW(), X64FbH / DispH()));
+	PlaceScreen();
+	memclr((TAny*)TheFbChunk->LinearAddress(), TheFb.iPitch * TheFb.iHeight);
+	MirrorStale();
+	TheDrawnX = TheDrawnY = -1;
+	MarkDirty(0, 0, TheFb.iWidth, TheFb.iHeight);
+	Kern::Printf("[display] rotation %d: framebuffer %dx%d, screen %dx%d shown x%d at (%d,%d)",
+					X64Rot, X64FbW, X64FbH, DispW(), DispH(), X64Scale, X64ScreenOx, X64ScreenOy);
+	}
+
+// a framebuffer pixel -> the shadow pixel under it (the pointer: xk_keyboard.cpp), clamped to the screen
+void X64FbToScreen(TInt aFx, TInt aFy, TInt& aX, TInt& aY)
+	{
+	TInt x = aFx < X64ScreenOx ? 0 : (aFx - X64ScreenOx) / X64Scale;
+	TInt y = aFy < X64ScreenOy ? 0 : (aFy - X64ScreenOy) / X64Scale;
+	if (X64Rot)
+		{
+		x = Min(x, DispW() - 1);  y = Min(y, DispH() - 1);
+		if (X64Rot == 1)
+			{ const TInt t = x;  x = X64ScreenW - 1 - y;  y = t; }
+		else
+			{ const TInt t = x;  x = y;  y = X64ScreenH - 1 - t; }
+		}
+	aX = x;  aY = y;
 	}
 
 void X64StartDisplay()

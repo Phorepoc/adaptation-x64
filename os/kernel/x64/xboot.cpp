@@ -374,6 +374,7 @@ static void FindPowerOff(TUint32 aInfo, TInt* aSp)
 	{
 	aSp[KX64SuperPm1a] = aSp[KX64SuperPm1b] = 0;
 	aSp[KX64SuperPm1Evt] = aSp[KX64SuperSci] = aSp[KX64SuperSmiCmd] = 0;
+	aSp[KX64SuperPmTmr] = 0;
 	const TUint8* rsdp = 0;
 	TUint32 total = *(TUint32*)aInfo;
 	for (TUint32 off=8; off<total; )
@@ -400,6 +401,10 @@ static void FindPowerOff(TUint32 aInfo, TInt* aSp)
 		aSp[KX64SuperPm1Evt] = (TInt)((*(const TUint32*)(t+56) & 0xFFFF) | (TUint32)t[88] << 16);
 		aSp[KX64SuperSci] = (TInt)(*(const TUint16*)(t+46) | (TUint32)t[52] << 16);
 		aSp[KX64SuperSmiCmd] = (TInt)*(const TUint32*)(t+48);
+		// the PM timer: PM_TMR_BLK [76] (I/O port), PM_TMR_LEN [91] = 4; FLAGS [112] bit 8 = TMR_VAL_EXT (32-bit counter)
+		if (const TUint32 tmr = *(const TUint32*)(t+76) & 0xFFFF)
+			if (t[91] == 4)
+				aSp[KX64SuperPmTmr] = (TInt)(KX64AcpiValid | tmr | (((*(const TUint32*)(t+112) >> 8) & 1) << 16));
 		TUint32 pm1a = *(const TUint32*)(t+64), pm1b = *(const TUint32*)(t+68);
 		const TUint8* dsdt = (const TUint8*)*(const TUint32*)(t+40);
 		if (!pm1a || !dsdt || *(const TUint32*)dsdt != 0x54445344u)	// "DSDT"

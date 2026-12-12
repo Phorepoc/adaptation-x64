@@ -149,8 +149,9 @@ EXPORT_C TUint32 NKern::CpuTimeMeasFreq()
  * after the wake as the 2010 ARM version does (nkernsmp/arm/ncutils.cpp; the arm64 sibling is the same code).
  * No core retirement: the 2010 x86 kernel has none either. Entered and left with interrupts on. */
 extern "C" SCpuIdleHandler CpuIdleHandler;			/* x64s_ncsched.cpp */
-extern "C" void X64_IdleTickStop(TInt aCpu);		/* xk_irq.cpp */
+extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle);		/* xk_irq.cpp */
 extern "C" void X64_IdleTickStart(TInt aCpu);
+extern "C" void X64_IdleKickCpu0();
 
 EXPORT_C SCpuIdleHandler* NKern::CpuIdleHandler()
     {
@@ -165,9 +166,10 @@ extern "C" void NKIdle(TUint32 aStage)
     if (cih->iHandler)
         (*cih->iHandler)(cih->iPtr, aStage, SubScheduler().iUncached);
     else if (!(aStage & SCpuIdleHandler::EPostamble))
-        {   /* an AP sleeps with its local-APIC timer stopped (xk_irq.cpp X64_IdleTickStop); cpu 0 keeps its tick */
+        {   /* an AP sleeps with its local-APIC timer stopped; cpu 0, with every CPU idle, until its next timer is due
+               (xk_irq.cpp X64_IdleTickStop: aStage = the other CPUs not idle) */
         const TInt cpu = SubScheduler().iCpuNum;
-        X64_IdleTickStop(cpu);
+        X64_IdleTickStop(cpu, aStage);
         __asm__ __volatile__("sti; hlt; cli" : : : "memory");
         X64_IdleTickStart(cpu);
         }
@@ -216,6 +218,8 @@ void NKern::DoIdle()
     // interrupts have not been reenabled
     s.iIdleSpinLock.LockOnly();
     TUint32 ci = __e32_atomic_ior_ord32(&s.iCpusNotIdle, m);
+    if (ss.iCpuNum != 0)
+        X64_IdleKickCpu0();     /* xk_irq.cpp: cpu 0 may be asleep with the timer queue standing */
     if (::CpuIdleHandler.iPostambleRequired)
         {
         ::CpuIdleHandler.iPostambleRequired = FALSE;

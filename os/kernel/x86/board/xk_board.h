@@ -35,5 +35,8 @@ const TInt KX64SuperSmiCmd   = 13;		// bits 0-15 SMI_CMD; bits 16-31 the ACPI EC
 const TInt KX64SuperPm1a     = 14;
 const TInt KX64SuperPm1b     = 15;
 const TUint32 KX64AcpiValid  = 0x80000000u;
+// the ACPI PM timer (3.579545 MHz, kept by the host clock under every hypervisor): PM_TMR_BLK port | 1 << 16 when it
+// counts 32 bits (FADT TMR_VAL_EXT; else 24) | KX64AcpiValid. 0 = none. Tickless cpu 0 measures its sleep with it (xk_irq.cpp).
+const TInt KX64SuperPmTmr    = 1;
 
 #endif

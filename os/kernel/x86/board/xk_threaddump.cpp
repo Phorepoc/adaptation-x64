@@ -139,6 +139,19 @@ extern "C" void X64_CrashWho(NThreadBase* aN)
 				hit[found++] = (TUint32)st[i];
 #ifdef __LP64__		// x86-64 LP64 : the full rip/rsp
 	KPrintf("CRASH user rip %lx rsp %lx", (unsigned long)rip, (unsigned long)rsp);
+	// the return addresses on the user stack: every word that points into the ROM (0x180000000..0x18fffffff). The
+	// 32-bit filter below never matches an LP64 address: its "code:" list is all zeros on this kernel.
+	for (TInt i=0, shown=0; i<512 && shown<40; ++i)
+		{
+		TUint64 w = 0;
+		if (K::USafeRead((const TAny*)(TLinAddr)((rsp & ~7ull) + i*8), &w, sizeof(w)))
+			break;
+		if ((w >> 28) == 0x18)
+			{
+			KPrintf("  [user sp+%03x] %lx", (TUint32)(i*8), (unsigned long)w);
+			++shown;
+			}
+		}
 #endif
 	KPrintf("CRASH user eip %08x rsp %08x code: %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x %08x",
 			(TUint32)rip, (TUint32)rsp, hit[0], hit[1], hit[2], hit[3], hit[4], hit[5], hit[6], hit[7],

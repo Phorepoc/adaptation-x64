@@ -16,6 +16,10 @@
 # Paths: PHOREPOC_PDK, PHOREPOC_CORE, PHOREPOC_SYMBIAN, PHOREPOC_BUILD as the 32-bit recipe; PHOREPOC_KERNEL_LP64 = the
 # kernel-lp64 checkout (default: beside the pdk). Input: $PHOREPOC_BUILD/rom/romfiles64.bin. Output: $KOUT/ekern.
 # Settings: SCREEN=WxH (default 360x640), SCALE=n (default 2), TRACE=<hex>, CPUS is the VM's.
+# TIER=kernel|files|network: a headless kernel -- no display, input, sound, camera or graphics driver -- for the ROM of
+# that tier: kernel = serial port, clock, power; files = + the local media stack (ATA, AHCI, the RAM drive); network = +
+# the Ethernet drivers. KHEAP_MIN / KHEAP_MAX (bytes) = the kernel heap at boot and its reserved size, ROM_SLACK (bytes) =
+# the ROM bank beyond twice the files, BUILD_ID = the text the monitor's "ver" shows. Unset = the full kernel.
 set -eu
 PDK="${PHOREPOC_PDK:?run it with phe image recipe kernel -b <board>}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -29,6 +33,8 @@ SY="$SYM10/oss.FCL.sf.adapt.Qemu/baseport/syborg"
 LPE="$PHOREPOC_CORE/os/toolchain/shims/lp64_eka"
 KOUT="${KOUT:-$PHOREPOC_BUILD/x64}"
 ROMF="${ROMFILES:-$PHOREPOC_BUILD/rom/romfiles64.bin}"
+TIER="${TIER:-}"; TL=0
+case "$TIER" in "") ;; kernel) TL=1 ;; files) TL=2 ;; network) TL=3 ;; *) echo "kernel.sh: TIER=$TIER (kernel, files or network)" >&2; exit 1 ;; esac
 for d in "$KHS/kernel/eka" "$LPE/include" "$KLP/os/kernel/eka" "$KLP/os/kernel/lp64"; do
   [ -d "$d" ] || { echo "kernel.sh: missing $d" >&2; exit 1; }
 done
@@ -60,6 +66,9 @@ SC="${SCREEN:-360x640}"
 DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D__IN_KERNEL__ -D_UNICODE \
       -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=0 -DXK_DEBUG_NMI=0 -DXK_FB_SHADOW=-1 -DXK_DUMP_AT=0 -DXK_SLIDE_CLOSED=0 \
       -DXK_DISK_AS_D=0 -DXK_VSCREENS=0 -D__SMP__ -DMONITOR_THREAD_CPU_TIME -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE"
+[ -z "$TIER" ] || DEFS="$DEFS -DXK_HEADLESS=$TL"
+[ -z "${KHEAP_MIN:-}" ] || DEFS="$DEFS -DXK_KHEAP_MIN=$KHEAP_MIN"
+[ -z "${KHEAP_MAX:-}" ] || DEFS="$DEFS -DXK_KHEAP_MAX=$KHEAP_MAX"
 MM="-I $X64/mm -I $EKA/include/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible/mmu \
     -I $EKA/include/memmodel/epoc/mmubase -I $EKA/memmodel/epoc/mmubase"
 INCS="-I $PORT/x64smp -I $EKA/include/nkernsmp -I $EKA/include/nkernsmp/x86 -I $EKA/include -I $EKA/include/kernel \
@@ -114,6 +123,7 @@ cc "$OBJ/b" "-DDbgMemDump=DbgMemDump_ncirq" "$EKA/nkernsmp/x86/ncirq.cpp"
 cc "$OBJ/b" "-fno-access-control" "$BRD/xk_threaddump.cpp"
 cc "$OBJ/b" "-DKernelModuleEntry=X64ExstartEntry -DInitExtension=X64ExstartInit" "$EKA/kernel/exstart.cpp"
 MED="-I $EKA/drivers/locmedia -I $EKA/drivers/locmedia/traces -I $EKA/include/drivers"
+if [ "$TL" != 1 ]; then
 cc "$OBJ/b" "$MED -DInitExtension=InitExtension_locmedia -DKernelModuleEntry=KernelModuleEntry_locmedia -DCreateLogicalDevice=CreateLogicalDevice_locmedia" "$EKA/drivers/locmedia/locmedia.cpp"
 cc "$OBJ/b" "$MED" "$EKA/drivers/locmedia/dmasupport.cpp"
 # With no disk the RAM drive is C:, and S60's start-up refuses a RAM user drive: SSM's pre-UI list runs customcmds'
@@ -136,19 +146,31 @@ if [ "${RAMC_DISK:-1}" = 1 ]; then
 fi
 cc "$OBJ/b" "$MED -I $EKA/drivers/medint -DInitExtension=InitExtension_medint -DKernelModuleEntry=KernelModuleEntry_medint -DCreatePhysicalDevice=CreatePhysicalDevice_medint" "$IRAM"
 cc "$OBJ/b" "$MED" "$BRD/xk_media.cpp"; cc "$OBJ/b" "$MED" "$BRD/xk_ata.cpp"; cc "$OBJ/b" "" "$BRD/xk_ahci.cpp"
+fi
 cc "$OBJ/b" "$MED -DKernelModuleEntry=KernelModuleEntry_ecomm -DCreateLogicalDevice=CreateLogicalDevice_ecomm" "$EKA/drivers/ecomm/d_comm.cpp"
 cc "$OBJ/b" "$MED -I $BRD/media -I $SY/serial -DKernelModuleEntry=KernelModuleEntry_uart -DCreatePhysicalDevice=CreatePhysicalDevice_uart" "$BRD/xk_comm.cpp"
+cc "$OBJ/b" "" "$BRD/xk_power.cpp"
+if [ "$TL" -gt 0 ]; then
+PHM="$PHOREPOC_CORE/os/src/phemon"
+cc "$OBJ/b" "-I $PHM -fno-access-control -DPHMON_BUILD=\"${BUILD_ID:-unnamed}\"" "$PHM/kernel/phmon_kernel.cpp"
+cc "$OBJ/b" "-I $PHM" "$BRD/xk_phmon.cpp"
+LPF=""; [ "$TL" -lt 2 ] || LPF="-DXK_LP64_MEDIA=1"; [ "$TL" -lt 3 ] || LPF="$LPF -DXK_LP64_NET=1"
+cc "$OBJ/b" "-DXK_LP64_POWER=1 $LPF" "$X64/xk_lp64.cpp"
+else
 SD="-DXK_SCREEN_W=${SC%x*} -DXK_SCREEN_H=${SC#*x} -DXK_SCALE=${SCALE:-2}"
 cc "$OBJ/b" "$SD" "$BRD/xk_display.cpp"; cc "$OBJ/b" "$SD" "$BRD/xk_vmwsvga.cpp"
-cc "$OBJ/b" "" "$BRD/xk_power.cpp"
 awk '/KConvertCode\[\] *=/{on=1;next} on&&/^ *};/{print "}";exit} on{print}' "$SY/keyboard/syborg_keyboard.h" > "$OBJ/b/xk_kbdtable.inc"
 [ "$(grep -c "EStdKey" "$OBJ/b/xk_kbdtable.inc")" -gt 50 ] || { echo "kernel.sh: keyboard table extraction failed"; exit 1; }
 cc "$OBJ/b" "-I $OBJ/b $SD -DX64StartKeyboard=X64StartKeyboardI8042" "$BRD/xk_keyboard.cpp"
 cc "$OBJ/b" "" "$BRD/xk_timesync.cpp"; cc "$OBJ/b" "" "$BRD/xk_absmouse.cpp"
 cc "$OBJ/b" "-DCreateLogicalDevice=CreateLogicalDevice_soundsc -DKernelModuleEntry=KernelModuleEntry_soundsc" "$EKA/drivers/soundsc/soundldd.cpp"
 cc "$OBJ/b" "" "$BRD/xk_ac97.cpp"; cc "$OBJ/b" "" "$BRD/xk_hda.cpp"; cc "$OBJ/b" "" "$BRD/xk_sound.cpp"
+fi
 # the e1000 NIC (PDD) + the real Ethernet LDD: built-in devices 1 and 2
+if [ "$TL" = 0 ] || [ "$TL" -ge 3 ]; then
 cc "$OBJ/b" "$MED -DCreateLogicalDevice=CreateLogicalDevice_enet" "$EKA/drivers/ethernet/d_ethernet.cpp"; cc "$OBJ/b" "$MED" "$BRD/xk_e1000.cpp"
+fi
+if [ "$TL" = 0 ]; then
 # Open C pipe(): the 2010 pipe LDD (unmodified; entry points renamed) = built-in device 8, pipelib.ldd
 cc "$OBJ/b" "$MED -I $EKA/drivers/pipe -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe" "$EKA/drivers/pipe/dpipe.cpp"
 cc "$OBJ/b" "" "$BRD/xk_pipe.cpp"
@@ -184,11 +206,12 @@ cc "$OBJ/b" "$CAMI $MED" "$BRD/xk_camerasc.cpp"
 cc "$OBJ/b" "-DXK_LP64_MEDIA=1 -DXK_LP64_DISPLAY=1 -DXK_LP64_POWER=1 -DXK_LP64_KEYBOARD=1 -DXK_LP64_SOUND=1 -DXK_LP64_NET=1 -DXK_LP64_SGRESOURCE=1" "$X64/xk_lp64.cpp"
 cc "$OBJ/b" "$SD -DXK_TOUCH_ROTATE=${TOUCH_ROTATE:-0}" "$BRD/xk_i2ctouch.cpp"
 cc "$OBJ/b" "" "$BRD/xk_acpiec.cpp"
+fi
 [ "$fails" = 0 ] || { echo "kernel.sh: $fails board files failed (logs in $OBJ/b)"; exit 1; }
 echo "compiled in $(( $(date +%s) - t0 )) s"
 
 echo "[link] ekern.elf + GRUB ISO"
-RA=$(( ($(stat -c %s "$ROMF") * 2 + 0x1000000 + 0x1FFFFF) & ~0x1FFFFF ))
+RA=$(( ($(stat -c %s "$ROMF") * 2 + ${ROM_SLACK:-0x1000000} + 0x1FFFFF) & ~0x1FFFFF ))
 ld --defsym=__romarea_size=$RA -n -z max-page-size=0x1000 -T "$X64/ekern.lds" -Map "$KOUT/ekern.map" -o "$KOUT/ekern.elf" \
    "$OBJ"/b/*.o "$KOUT/kernel.o" 2>"$KOUT/ld.log" \
   || { grep -v "RWX\|GNU-stack\|deprecated" "$KOUT/ld.log" | c++filt | sed 's/.*undefined reference to //' | sort -u | head -60; exit 1; }

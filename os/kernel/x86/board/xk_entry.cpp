@@ -386,7 +386,11 @@ TInt DX64Variant::VariantHal(TInt aFunction, TAny* a1, TAny* /*a2*/)
 	case EVariantHalCurrentNumberOfScreens:
 		{
 		// HAL EDisplayNumberOfScreens: screen 0 + the display driver's virtual screens (xk_display.cpp, make_ekern.sh VSCREENS=n)
+#ifdef XK_HEADLESS
+		TInt n = 0;
+#else
 		TInt n = X64NumberOfScreens();
+#endif
 		kumemput32(a1, &n, sizeof(n));
 		return KErrNone;
 		}
@@ -501,6 +505,28 @@ static void X64RamBankCheck()
 	Kern::Printf("[ram] total %d MB", (TInt)(TheSuperPage().iTotalRamSize >> 20));
 	}
 
+#ifdef XK_HEADLESS
+// A headless image (recipes/kernel.sh TIER=): 1 = the kernel, a serial port, the clock and the power controller;
+// 2 = + the disks; 3 = + the network card. No display, input, sound or graphics driver exists in such a kernel.
+void X64StartComm();				// xk_comm.cpp
+TInt PhMonStart();					// core os/src/phemon/kernel: the serial monitor's kernel half
+extern "C" TInt X64ExtensionEntry(TInt aReason)
+	{
+	if (aReason != KModuleEntryReasonExtensionInit1)
+		return KErrNone;
+	X64RamBankCheck();
+	X64StartPower();
+#if XK_HEADLESS >= 2
+	X64StartMediaExtensions();
+#endif
+	X64StartComm();
+#if XK_HEADLESS >= 3
+	X64StartNetwork();
+#endif
+	PhMonStart();
+	return KErrNone;
+	}
+#else
 extern "C" TInt X64ExtensionEntry(TInt aReason)
 	{
 	if (aReason != KModuleEntryReasonExtensionInit1)
@@ -535,6 +561,7 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 		Kern::ThreadResume(*(DThread*)info.iHandle);
 	return KErrNone;
 	}
+#endif
 
 // The REAL exstart (baseline kernel/exstart.cpp, KernelModuleEntry renamed by make_ekern.sh).
 // A ROM extension's static data is constructed when the kernel ATTACHES it (P::StartExtensions);

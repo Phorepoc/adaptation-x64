@@ -16,6 +16,7 @@
 # Paths: PHOREPOC_PDK, PHOREPOC_CORE, PHOREPOC_SYMBIAN, PHOREPOC_BUILD as the 32-bit recipe; PHOREPOC_KERNEL_LP64 = the
 # kernel-lp64 checkout (default: beside the pdk). Input: $PHOREPOC_BUILD/rom/romfiles64.bin. Output: $KOUT/ekern.
 # Settings: SCREEN=WxH (default 360x640), SCALE=n (default 2), TRACE=<hex>, CPUS is the VM's.
+# CRASH_RESTART=N (with TIER): N seconds after the report of a kernel crash the machine restarts; 0 or unset = it stops there.
 # TIER=kernel|files|network: a headless kernel -- no display, input, sound, camera or graphics driver -- for the ROM of
 # that tier: kernel = serial port, clock, power; files = + the local media stack (ATA, AHCI, the RAM drive); network = +
 # the Ethernet drivers. KHEAP_MIN / KHEAP_MAX (bytes) = the kernel heap at boot and its reserved size, ROM_SLACK (bytes) =
@@ -67,6 +68,7 @@ DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D_
       -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=0 -DXK_DEBUG_NMI=0 -DXK_FB_SHADOW=-1 -DXK_DUMP_AT=0 -DXK_SLIDE_CLOSED=0 \
       -DXK_DISK_AS_D=0 -DXK_VSCREENS=0 -D__SMP__ -DMONITOR_THREAD_CPU_TIME -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE"
 [ -z "$TIER" ] || DEFS="$DEFS -DXK_HEADLESS=$TL"
+[ -z "${CRASH_RESTART:-}" ] || DEFS="$DEFS -DXK_CRASH_RESTART=$CRASH_RESTART"
 [ -z "${KHEAP_MIN:-}" ] || DEFS="$DEFS -DXK_KHEAP_MIN=$KHEAP_MIN"
 [ -z "${KHEAP_MAX:-}" ] || DEFS="$DEFS -DXK_KHEAP_MAX=$KHEAP_MAX"
 MM="-I $X64/mm -I $EKA/include/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible/mmu \

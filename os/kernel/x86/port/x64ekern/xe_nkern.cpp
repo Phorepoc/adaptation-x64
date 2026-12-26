@@ -70,6 +70,9 @@ EXPORT_C TBool NKern::KernelLocked(TInt aCount)
 extern "C" char __code_base[], __utext_base[];		// ekern.lds: the kernel's .text
 void KPrintf(const char* aFmt, ...);						// xk_entry.cpp
 extern "C" void X64_CrashWho(NThreadBase* aN);				// ekern/xk_threaddump.cpp
+#ifdef XK_HEADLESS
+extern "C" void X64_CrashRestart();							// board/xk_phmon.cpp: CRASH_RESTART
+#endif
 void NKern::NotifyCrash(const TAny* /*a0*/, TInt /*a1*/)
 	{
 	// Kern::Fault has already printed the category + reason. (Calling NKFault here would
@@ -90,6 +93,9 @@ void NKern::NotifyCrash(const TAny* /*a0*/, TInt /*a1*/)
 		if (w >= (TLinAddr)__code_base && w < (TLinAddr)__utext_base)
 			KPrintf("  [sp+%03x] %08lx", i*(TInt)sizeof(TLinAddr), (unsigned long)w), ++shown;
 		}
+#ifdef XK_HEADLESS
+	X64_CrashRestart();
+#endif
 	for (;;) { __asm__ __volatile__("cli; hlt"); }
 	}
 

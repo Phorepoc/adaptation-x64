@@ -117,7 +117,7 @@ private:
 	// the registers are an INDEX port + a VALUE port: a pair must not interleave with another CPU's pair (vmwgfx vmw_write / vmw_read
 	// take dev_priv->hw_lock for exactly this). Without it the display flusher's SYNC write (FifoWrite -> Ping, no iLock) could take the
 	// index of a COMMAND_LOW write on another CPU: the command buffer's address went to the wrong register, the buffer was never
-	// submitted and never completed (hildon-port.md 7.74; smp-audit.md R11)
+	// submitted and never completed
 	TUint32 Read(TUint32 aIdx)				{ const TInt irq = __SPIN_LOCK_IRQSAVE(iRegLock); Outl(iBase, aIdx); const TUint32 v = Inl(iBase + 1);
 											  __SPIN_UNLOCK_IRQRESTORE(iRegLock, irq); return v; }
 	void Write(TUint32 aIdx, TUint32 aVal)	{ const TInt irq = __SPIN_LOCK_IRQSAVE(iRegLock); Outl(iBase, aIdx); Outl(iBase + 1, aVal);

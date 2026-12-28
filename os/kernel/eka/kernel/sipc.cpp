@@ -1,6 +1,6 @@
 // PHOREPOC amd64 (x32 ABI) sibling of kernel/sipc.cpp -- a COPY of the 2010 baseline file with the one delta marked
 // "PHOREPOC R2:" (DServer::Close cancels a pending accepted-message completion before detaching the sessions; a latent 2010
-// IPC lifetime race, docs/phorepoc/hildon-port.md 7.59-7.65 and smp-audit.md). Keep it in step with the baseline otherwise.
+// IPC lifetime race). Keep it in step with the baseline otherwise.
 // Copyright (c) 1994-2009 Nokia Corporation and/or its subsidiary(-ies).
 // All rights reserved.
 // This component and the accompanying materials are made available

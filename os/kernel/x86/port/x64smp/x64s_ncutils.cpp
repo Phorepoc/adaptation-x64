@@ -131,7 +131,7 @@ EXPORT_C TUint64 NKern::Timestamp()
 EXPORT_C TUint32 NKern::TimestampFrequency()
     {
     /* nkernsmp/x86/ncutilf.cpp: the variant's rate in the interface block (TheScheduler.iVIB->iTimestampFreq);
-     * the board stores the PIT-calibrated TSC rate there (xk_irq.cpp, hildon-port.md 7.58). Before NKern::Init0
+     * the board stores the PIT-calibrated TSC rate there (xk_irq.cpp). Before NKern::Init0
      * there is no block yet: a nominal 1 GHz. */
     const SVariantInterfaceBlock* v = TheScheduler.iVIB;
     return (v && v->iTimestampFreq) ? v->iTimestampFreq : 1000000000u;

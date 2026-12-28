@@ -74,7 +74,7 @@ static TInt ScreenPitch();
 #define XK_VSCREENS 0
 #endif
 enum { EDisplayHalPhoreActive = 0x7101, EDisplayHalPhoreRequest = 0x7102, EDisplayHalPhoreDamage = 0x7103,
-	// virtual screens (hildon-port.md 7.51.19): the screen driver's Update pushes what it drew (a1 = TInt[4] x0,y0,x1,y1), so the
+	// virtual screens: the screen driver's Update pushes what it drew (a1 = TInt[4] x0,y0,x1,y1), so the
 	// flusher scans only screens with pushed damage (plus a 1 Hz safety scan for writers that bypass Update); a compositing
 	// publisher turns the screen's framebuffer tile off (a1 = 0) / on (1); and waits for damage instead of polling (a1 =
 	// TRequestStatus*, a2 = the generation it has seen; a1 = NULL cancels)
@@ -825,7 +825,7 @@ static void FlushDfcFn(TAny*)
 #if XK_VSCREENS
 	// the virtual screens: the same row diff, into their tiles (a tile the framebuffer cannot hold is not shown) and their damage
 	// A screen is scanned only over the rows its screen driver pushed (EDisplayHalPhoreUpdate), plus once a second in full for
-	// writers that bypass Update (hildon-port.md 7.51.19); an idle screen costs nothing between those
+	// writers that bypass Update; an idle screen costs nothing between those
 	static TInt safety;
 	const TBool fullScan = ++safety >= 1000 / KFlushMs;
 	if (fullScan)

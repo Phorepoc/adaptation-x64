@@ -83,9 +83,15 @@ SX64CpuRoot X64_CpuRoot[KMaxCpus];			// x64_root.h; filled by the kernel entry /
 
 const TUint64 KX64PdptEntryFlags = 0x07;	// present | write | user: permissions are enforced lower down
 
-static inline void X64_LoadAddressSpace(TPhysAddr aLocalPd)
+SX64CpuSpace X64_CpuSpace[KMaxCpus];
+
+static inline void X64_LoadAddressSpace(TPhysAddr aLocalPd, TInt aOsAsid)
 	{
-	SX64CpuRoot& r = X64_CpuRoot[NKern::CurrentCpu()];
+	const TInt cpu = NKern::CurrentCpu();
+	SX64CpuRoot& r = X64_CpuRoot[cpu];
+	// "Unknown" until the old entries are gone: another CPU that changes a page table in between includes this one. The load of CR3 is
+	// serializing: a CPU that still read the old value here made its change before this CPU can read the new tables.
+	X64_CpuSpace[cpu].iLoaded = 0;
 #ifdef __LP64__
 	// x86-64 LP64: the user window starts at 4 GB (KUserWindowBase), so the local half is
 	// PDPT[4],[5] of this CPU's PML4[0] PDPT; [6],[7] = the shared global PD pages, the kernel window = PML4[511]
@@ -96,11 +102,14 @@ static inline void X64_LoadAddressSpace(TPhysAddr aLocalPd)
 	r.iPdpt[KLocal] = (TUint64)aLocalPd | KX64PdptEntryFlags;
 	r.iPdpt[KLocal+1] = ((TUint64)aLocalPd + 0x1000) | KX64PdptEntryFlags;
 	WriteCr3(r.iPml4Phys);					// flushes every non-global TLB entry
+	X64_CpuSpace[cpu].iLoaded = (TUint32)(aOsAsid + 1);
 	}
 #ifdef __MEMMODEL_MULTIPLE__
 #define X64_PROCESS_ROOT(p)	((p)->iGlobalPageDir)
+#define X64_PROCESS_ASID(p)	(-1)
 #else
 #define X64_PROCESS_ROOT(p)	((p)->iPageDir)
+#define X64_PROCESS_ASID(p)	((p)->OsAsid())
 #endif
 extern "C" void X64_ProcessSwitch(NThreadBase* aNew)
 	{
@@ -108,7 +117,7 @@ extern "C" void X64_ProcessSwitch(NThreadBase* aNew)
 	DMemModelProcess* p = (DMemModelProcess*)aNew->iAddressSpace;
 	if (p && (TAny*)p != ss.iAddressSpace)
 		{
-		X64_LoadAddressSpace(X64_PROCESS_ROOT(p));
+		X64_LoadAddressSpace(X64_PROCESS_ROOT(p), X64_PROCESS_ASID(p));
 		ss.iAddressSpace = p;
 		}
 	DMemModelThread* t = (DMemModelThread*)_LOFF(aNew, DThread, iNThread);
@@ -126,6 +135,21 @@ extern "C" void X64_ProcessSwitch(NThreadBase* aNew)
 	}
 
 #ifdef __MEMMODEL_FLEXIBLE__
+// An idle CPU keeps the address space of the last program. When that program's page tables change, the CPU is told once and leaves for the
+// kernel's own address space, so that it need not be told again. From the interrupt; not while the scheduler is at work (kernel locked).
+TBool X64_LeaveAddressSpaceIfIdle()
+	{
+	TSubScheduler& ss = SubScheduler();
+	if ((NThreadBase*)ss.iCurrentThread != (NThreadBase*)ss.iInitialThread || ss.iKernLockCount != 0)
+		return EFalse;
+	DMemModelProcess* const k = (DMemModelProcess*)K::TheKernelProcess;
+	if (!k || !k->iPageDir || ss.iAddressSpace == (TAny*)k)
+		return EFalse;
+	ss.iAddressSpace = k;
+	X64_LoadAddressSpace(X64_PROCESS_ROOT(k), KKernelOsAsid);
+	return ETrue;
+	}
+
 // After temporarily running in another address space: back to the current thread's own process.
 void DMemModelThread::RestoreAddressSpace()
 	{
@@ -134,7 +158,7 @@ void DMemModelThread::RestoreAddressSpace()
 	DMemModelProcess* p = (DMemModelProcess*)_LOFF(n, DThread, iNThread)->iOwningProcess;
 	SubScheduler().iAddressSpace = p;
 	n->iAddressSpace = p;
-	X64_LoadAddressSpace(X64_PROCESS_ROOT(p));
+	X64_LoadAddressSpace(X64_PROCESS_ROOT(p), X64_PROCESS_ASID(p));
 	NKern::RestoreInterrupts(irq);
 	}
 

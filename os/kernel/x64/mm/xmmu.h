@@ -82,6 +82,12 @@ REALLY_INLINE void InvalidateTLB()
 #define COARSE_GRAINED_TLB_MAINTENANCE
 
 /**
+PHOREPOC: with COARSE_GRAINED_TLB_MAINTENANCE, unmapping pages of a memory object invalidates the entries of the processes that map it
+(InvalidateTLBForAsid: an interrupt only to the CPUs that can hold them), not everything on every CPU.
+*/
+#define TLB_MAINTENANCE_PER_PROCESS
+
+/**
 Invalidate a single I+D TLB entry.
 @param aLinAddrAndAsid Virtual address of a page of memory ORed with the ASID value.
 */

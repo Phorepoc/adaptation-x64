@@ -151,6 +151,7 @@ const TUint64 KPdePteWrite=0x02;
 const TUint64 KPdePteUser=0x04;
 const TUint64 KPdePteWriteThrough=0x08;
 const TUint64 KPdePteUncached=0x10;
+const TUint64 KPdePteWriteCombine=0x08;					// entry 1 of the PAT, which X64_InstallDescriptorTables sets to it
 const TUint64 KPdePteAccessed=0x20;
 const TUint64 KPdePteDirty=0x40;
 const TUint64 KPdeLargePage=0x80;						// Pentium and above, not 486

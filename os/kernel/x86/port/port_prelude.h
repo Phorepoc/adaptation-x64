@@ -91,6 +91,15 @@ typedef __builtin_va_list VA_LIST;
 #define TEMPLATE_SPECIALIZATION template<>
 #endif
 
+/* The user-side thread data (u32std.h TLocalThreadData: the thread's heap, active scheduler, trap handler, id and Dll::Tls table,
+ * at the top of its user stack). The release has it for ARM cores with a user-writable thread register and switches it on by that
+ * register's macro, which nothing else looks at in an x86 build. On x86-64 the register is the GS base: the kernel points it at the
+ * thread's block (x64ekern/x64_threaddata.h), euser reads it (LocalThreadData). Without it User::Alloc, TRAP and Dll::Tls each
+ * enter the kernel. An IA-32 build has no such register to give. */
+#if defined(__x86_64__) && !defined(__CPU_HAS_CP15_THREAD_ID_REG)
+#define __CPU_HAS_CP15_THREAD_ID_REG
+#endif
+
 /* NB: EKA2 headers (e.g. nklib.h) declare their OWN placement new/delete; we
  * must NOT redefine them here or they collide. */
 

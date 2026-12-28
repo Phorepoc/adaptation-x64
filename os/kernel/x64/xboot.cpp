@@ -98,6 +98,9 @@ static TUint32 BankBase, BankEnd, AllocNext;
 const TInt KMaxExtraBanks = 6;
 static TUint64 ExtraBase[KMaxExtraBanks], ExtraEnd[KMaxExtraBanks];
 static TInt ExtraBanks;
+// the packed ROM file list (ekern.lds .romfiles): read once by BuildRomFiles in this bootstrap, dead afterwards. Its 2 MB-aligned inside goes
+// to the kernel as the lowest RAM bank, as arm64 aboot.cpp does it. It is outside the kernel's ROM map.
+static TUint32 PorfBase, PorfEnd;
 
 static TUint32 AllocPages(TUint aCount)
 	{
@@ -490,6 +493,15 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 		Trace("RAM bank (more) base", ExtraBase[b]); Trace("RAM bank (more) end", ExtraEnd[b]);
 		extraBytes += ExtraEnd[b] - ExtraBase[b];
 		}
+	if (SYMVAL(__romfiles_size) && filesEnd > romPhys + romSize)
+		{
+		const TUint32 lo = ((TUint32)SYMVAL(__romfiles_phys) + KChunkMask) & ~(TUint32)KChunkMask, hi = filesEnd & ~(TUint32)KChunkMask;
+		if (hi > lo && lo >= romPhys + romSize)
+			{
+			PorfBase = lo; PorfEnd = hi; extraBytes += hi - lo;
+			Trace("RAM bank (packed ROM files) base", lo); Trace("RAM bank (packed ROM files) end", hi);
+			}
+		}
 
 	// ---- InitMemMapSystem: page directory, PT0 self-mapping the page-table window, PD mapped.
 	KernPd = (TEntry*)(TLinAddr)AllocPages(KPageDirectorySize>>KPageShift);			// PHOREPOC x64 LP64: ASID 0 PD
@@ -526,16 +538,21 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	// ---- bank lists (CPU page), then the SPageInfo array: one page of 32-byte records per
 	// 128 RAM pages; bit n of KPageInfoMap set <=> page n of the array exists.
 	SRamBank* ram = (SRamBank*)(TLinAddr)(superPhys+KRamTableOffset);
-	ram[0].iBase = BankBase; ram[0].iSize = BankEnd-BankBase;		// then the further banks; {0,0} ends RAM, the next {0,0} reserved
+	TInt nb = 0;									// ascending (DRamAllocator: the first bank is the lowest address, the last the highest)
+	if (PorfEnd > PorfBase)
+		{ ram[nb].iBase = PorfBase; ram[nb].iSize = PorfEnd-PorfBase; ++nb; }
+	ram[nb].iBase = BankBase; ram[nb].iSize = BankEnd-BankBase; ++nb;		// then the further banks; {0,0} ends RAM, the next {0,0} reserved
 	for (TInt b = 0; b < ExtraBanks; ++b)
-		{ ram[1+b].iBase = ExtraBase[b]; ram[1+b].iSize = ExtraEnd[b]-ExtraBase[b]; }
+		{ ram[nb].iBase = ExtraBase[b]; ram[nb].iSize = ExtraEnd[b]-ExtraBase[b]; ++nb; }
 	SRomBank* rom = (SRomBank*)(TLinAddr)(superPhys+KRomTableOffset);
 	rom[0].iBase = romPhys; rom[0].iSize = romSize; rom[0].iLinBase = romLin;	// [1] = 0 terminator
 	const TUint32 mapPhys = AllocAndMap(KPageInfoMap, KPageSize, KPermKernel);
 	const TUint blockShift = 24-KPageInfoShift;
-	for (TInt b = -1; b < ExtraBanks; ++b)
+	for (TInt b = -2; b < ExtraBanks; ++b)
 		{
-		const TUint64 lo = b < 0 ? BankBase : ExtraBase[b], hi = b < 0 ? BankEnd : ExtraEnd[b];
+		if (b == -2 && PorfEnd <= PorfBase)
+			continue;
+		const TUint64 lo = b == -2 ? PorfBase : b < 0 ? BankBase : ExtraBase[b], hi = b == -2 ? PorfEnd : b < 0 ? BankEnd : ExtraEnd[b];
 		const TUint first = (TUint)(lo>>blockShift), last = (TUint)((hi-1)>>blockShift);
 		if (KPageInfoLinearBase + ((TLinAddr)(last+1)<<KPageShift) > KPageInfoLinearEnd || (last>>3) >= KPageSize)
 			Die("RAM beyond the page-info window");

@@ -213,7 +213,9 @@ fi
 echo "compiled in $(( $(date +%s) - t0 )) s"
 
 echo "[link] ekern.elf + GRUB ISO"
-RA=$(( ($(stat -c %s "$ROMF") * 2 + ${ROM_SLACK:-0x1000000} + 0x1FFFFF) & ~0x1FFFFF ))
+# the area for the placed files: a sixteenth more than the packed ones + 16 MB (they take as much as the list itself; an image that outgrows the
+# area stops at its first start with "ROM full"). What it takes too much is lost to the programs.
+RF=$(stat -c %s "$ROMF"); RA=$(( (RF + RF / 16 + ${ROM_SLACK:-0x1000000} + 0x1FFFFF) & ~0x1FFFFF ))
 ld --defsym=__romarea_size=$RA -n -z max-page-size=0x1000 -T "$X64/ekern.lds" -Map "$KOUT/ekern.map" -o "$KOUT/ekern.elf" \
    "$OBJ"/b/*.o "$KOUT/kernel.o" 2>"$KOUT/ld.log" \
   || { grep -v "RWX\|GNU-stack\|deprecated" "$KOUT/ld.log" | c++filt | sed 's/.*undefined reference to //' | sort -u | head -60; exit 1; }

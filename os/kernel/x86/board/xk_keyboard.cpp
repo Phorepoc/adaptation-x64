@@ -93,6 +93,7 @@ private:
 	volatile TUint32 iTail;					// written by the DFC only
 	volatile TUint32 iDropped;
 	TBool iExtended;
+	TUint32 iDown[8];						// one bit per key that is held: the low 7 bits of its code, + 128 after an E0 prefix
 	TBool iOn;
 	TBool iMouse;
 	TUint8 iPacket[3];
@@ -302,7 +303,10 @@ void DPcI8042::KeyByte(TUint8 b)
 	const TBool extended = iExtended;
 	iExtended = EFalse;
 	if (!iOn)
+		{
+		memclr(iDown, sizeof(iDown));		// a key let go while the keyboard is off is not seen: none counts as held afterwards
 		return;
+		}
 	// (audio U5) the media keys a PC keyboard (and QEMU's volumeup/volumedown) sends as E0-prefixed codes of their own
 	// -- not grey duplicates of keypad keys: with the prefix dropped, Volume Up typed a 'B' (0x30) and Volume Down a
 	// 'C' (0x2E). The phone's volume keys instead.
@@ -335,6 +339,16 @@ void DPcI8042::KeyByte(TUint8 b)
 		std = EStdKeyApplication0;
 	if (std == EStdKeyNull)
 		return;
+	// a PC keyboard sends the code of a held key again and again. The window server makes the repeats itself (at the user's rate), and whoever measures how
+	// long a key is held started again with each of them: a long press of the Menu key never came to be. The first one counts.
+	const TUint key = code | (extended ? 0x80 : 0);
+	const TUint32 bit = 1u << (key & 31);
+	if (up)
+		iDown[key >> 5] &= ~bit;
+	else if (iDown[key >> 5] & bit)
+		return;
+	else
+		iDown[key >> 5] |= bit;
 	TRawEvent e;
 	e.Set(up ? TRawEvent::EKeyUp : TRawEvent::EKeyDown, std, 0);
 	Emit(e);

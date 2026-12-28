@@ -52,12 +52,14 @@ public:
 	void PowerDown(TTimeK aWakeupTime);
 	};
 
+void X64SerialSync();						// xk_serial.cpp: the last lines before the power goes
 void DX64PowerController::PowerDown(TTimeK /*aWakeupTime*/)
 	{
 	if (iTargetState == EPwStandby)
 		return;										// the wakeup event already happened
 	const TBool off = (iTargetState == EPwOff);
 	Kern::Printf("[power] %s", off ? "switch off (ACPI S5)" : "restart");
+	X64SerialSync();
 	if (off)
 		{
 		const TUint32 a = (TUint32)Kern::SuperPage().iReserved[KX64SuperPm1a];

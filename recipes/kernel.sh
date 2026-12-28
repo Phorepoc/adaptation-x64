@@ -65,7 +65,7 @@ CXX="g++ -m64 -mno-red-zone -masm=intel -ffreestanding -fno-pic -fno-pie -fno-st
      -w -mgeneral-regs-only -O2 -fno-builtin -fno-tree-loop-distribute-patterns -mcmodel=large"
 SC="${SCREEN:-360x640}"
 DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D__IN_KERNEL__ -D_UNICODE \
-      -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_UART_BATCH=0 -DXK_DEBUG_NMI=0 -DXK_FB_SHADOW=-1 -DXK_DUMP_AT=0 -DXK_SLIDE_CLOSED=0 \
+      -DXBOOT_TRACE_MASK=${TRACE:-0x80000002} -DXK_DEBUG_NMI=0 -DXK_FB_SHADOW=-1 -DXK_DUMP_AT=0 -DXK_SLIDE_CLOSED=0 \
       -DXK_DISK_AS_D=0 -DXK_VSCREENS=0 -D__SMP__ -DMONITOR_THREAD_CPU_TIME -D__MEMMODEL_FLEXIBLE__ -DMM_FLEXIBLE"
 [ -z "$TIER" ] || DEFS="$DEFS -DXK_HEADLESS=$TL"
 [ -z "${CRASH_RESTART:-}" ] || DEFS="$DEFS -DXK_CRASH_RESTART=$CRASH_RESTART"
@@ -120,7 +120,7 @@ gcc -m64 -fno-pic -c "$BRD/xk_aptramp.S" -o "$OBJ/b/xk_aptramp.o"
 gcc -m64 -fno-pic -DUIMAGE_SECTION_ROMFILES -DUIMAGE_BIN="\"$ROMF\"" -c "$BRD/xk_uimage.S" -o "$OBJ/b/xk_uimage.o"
 cc "$OBJ/b" "" "$LPK/p64loader.cpp"
 cc "$OBJ/b" "" "$X64/xboot.cpp"
-for f in xk_entry xk_irq xk_smp xk_interrupt; do cc "$OBJ/b" "" "$BRD/$f.cpp"; done
+for f in xk_entry xk_serial xk_irq xk_smp xk_interrupt; do cc "$OBJ/b" "" "$BRD/$f.cpp"; done
 cc "$OBJ/b" "-DDbgMemDump=DbgMemDump_ncirq" "$EKA/nkernsmp/x86/ncirq.cpp"
 cc "$OBJ/b" "-fno-access-control" "$BRD/xk_threaddump.cpp"
 cc "$OBJ/b" "-DKernelModuleEntry=X64ExstartEntry -DInitExtension=X64ExstartInit" "$EKA/kernel/exstart.cpp"

@@ -73,11 +73,13 @@ extern "C" void X64_CrashWho(NThreadBase* aN);				// ekern/xk_threaddump.cpp
 #ifdef XK_HEADLESS
 extern "C" void X64_CrashRestart();							// board/xk_phmon.cpp: CRASH_RESTART
 #endif
+void X64SerialSync();										// xk_serial.cpp: what still waits for the port goes out first
 void NKern::NotifyCrash(const TAny* /*a0*/, TInt /*a1*/)
 	{
 	// Kern::Fault has already printed the category + reason. (Calling NKFault here would
 	// recurse: the kernel's NKFault ends in Kern::Fault -> NotifyCrash.)
 	NKern::DisableAllInterrupts();
+	X64SerialSync();
 	// who and where -- the current thread and every kernel-text address on its stack
 	// (return addresses, plus some stale ones), for `addr2line -e ekern.elf32` / nm. Bounded.
 	TLinAddr* sp = (TLinAddr*)__builtin_frame_address(0);	// ABI-neutral (x32 / LP64): the frame, not esp

@@ -427,7 +427,7 @@ static SVariantInterfaceBlock TheVib;
 // the PIT calibration (xk_irq.cpp) reports the TSC rate here: NKern::TimestampFrequency() reads the block, as in 2010
 extern "C" void X64_SetTimestampFreq(TUint64 aHz)
 	{
-	TheVib.iTimestampFreq = (TUint32)aHz;
+	TheVib.iTimestampFreq = aHz > KMaxTUint32 ? KMaxTUint32 : (TUint32)aHz;	// 32 bits in 2010's block: 4.29 GHz
 	TheVib.iMaxCpuClock = aHz;
 	}
 

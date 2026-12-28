@@ -593,6 +593,7 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 	}
 
 TUint32 X64_TscPerMs;					// TSC cycles per ms, measured with the local-APIC calibration
+extern "C" void X64_SetTimestampFreq(TUint64 aHz);	// xk_entry.cpp
 
 // Count local-APIC timer decrements over a 10 ms PIT channel-2 one-shot.
 static TUint32 CalibrateLapicTimerPerMs()
@@ -607,6 +608,7 @@ static TUint32 CalibrateLapicTimerPerMs()
 	while (!(inb(0x61) & 0x20)) {}			// OUT2 goes high when the count expires
 	TUint32 elapsed = 0xFFFFFFFFu - LapicRd(0x390);
 	X64_TscPerMs = (TUint32)((Rdtsc() - tsc0) / 10);	// the same 10 ms, for the TSC
+	X64_SetTimestampFreq((TUint64)X64_TscPerMs * 1000);	// the rate of the threads' processor times
 	LapicWr(0x380, 0);
 	return elapsed / 10;
 	}

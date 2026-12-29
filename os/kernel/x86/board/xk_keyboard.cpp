@@ -53,7 +53,7 @@ static const TInt KRetryMs = 20;
 static const TInt KAbsPollMs = 20;
 static const TInt KAbsIrqPollMs = 500;		// with the VMMDev interrupt working
 
-extern TInt X64Scale, X64ScreenOx, X64ScreenOy, X64FbW, X64FbH;	// xk_display.cpp
+extern TInt X64ScreenW, X64ScreenH, X64Scale, X64ScreenOx, X64ScreenOy, X64FbW, X64FbH;	// xk_display.cpp
 extern void X64SetCursorPos(TInt aX, TInt aY);		// xk_display.cpp: the software cursor
 void X64DisplayKick();								// xk_display.cpp: an input event -> a display pass now
 
@@ -162,7 +162,6 @@ TInt DPcI8042::Create()
 	{
 	iOn = ETrue;
 	iDfc.SetDfcQ(Kern::DfcQue0());
-	extern TInt X64ScreenW, X64ScreenH;		// xk_display.cpp: the screen the HAL reports
 	iWidth = X64ScreenW ? X64ScreenW : 640;
 	iHeight = X64ScreenH ? X64ScreenH : 480;
 	iX = iWidth/2;  iY = iHeight/2;
@@ -406,6 +405,8 @@ void DPcI8042::PointerTo(TInt aFx, TInt aFy)
 	extern void X64FbToScreen(TInt aFx, TInt aFy, TInt& aX, TInt& aY);	// xk_display.cpp: through the display's rotation
 	TInt x, y;
 	X64FbToScreen(iFx, iFy, x, y);
+	if (X64ScreenW)
+		iWidth = X64ScreenW, iHeight = X64ScreenH;		// the window server may have chosen another size (EDisplayHalPhoreSize)
 	x = x >= iWidth ? iWidth-1 : x;
 	y = y >= iHeight ? iHeight-1 : y;
 	// the host draws its own pointer while the mouse is absolute (VMMDev: GUEST_NEEDS_HOST_CURSOR)
@@ -549,8 +550,8 @@ TInt DPcI8042::MouseHal(TAny* aPtr, TInt aFunction, TAny* a1, TAny* /*a2*/)
 		v().iMouseButtons = 3;
 		v().iOffsetToDisplay.iX = 0;			// (kernel-side TPoint/TSize have no 2-argument ctors)
 		v().iOffsetToDisplay.iY = 0;
-		v().iMouseAreaSize.iWidth = k.iWidth;
-		v().iMouseAreaSize.iHeight = k.iHeight;
+		v().iMouseAreaSize.iWidth = X64ScreenW ? X64ScreenW : k.iWidth;
+		v().iMouseAreaSize.iHeight = X64ScreenW ? X64ScreenH : k.iHeight;
 		Kern::InfoCopy(*(TDes8*)a1, v);
 		return KErrNone;
 		}

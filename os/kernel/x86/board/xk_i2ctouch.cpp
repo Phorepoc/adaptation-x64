@@ -76,6 +76,29 @@ void DI2cTouch::Poll()
 	iTimer.OneShot(NKern::TimerTicks(KPollMs));
 	}
 
+// The firmware leaves a controller that it does not use powered down (PCI power state D3): its registers then read 0xFF.
+static void PowerUp(TInt aDev, TInt aFn)
+	{
+	if (!(XkPciRead(0, aDev, aFn, 0x04) & 0x00100000))					// no capability list
+		return;
+	TUint32 at = XkPciRead(0, aDev, aFn, 0x34) & 0xFC;
+	for (TInt i = 0; at >= 0x40 && i < 48; ++i)
+		{
+		const TUint32 cap = XkPciRead(0, aDev, aFn, at);
+		if ((cap & 0xFF) == 0x01)										// power management: its control register is the next one
+			{
+			const TUint32 pmcsr = XkPciRead(0, aDev, aFn, at + 4);
+			if (pmcsr & 3)
+				{
+				XkPciWrite(0, aDev, aFn, at + 4, pmcsr & ~0x8003u);		// D0; bit 15 is cleared by writing 1
+				NKern::Sleep(NKern::TimerTicks(10));					// the time that the PCI specification asks for
+				}
+			return;
+			}
+		at = (cap >> 8) & 0xFC;
+		}
+	}
+
 static TBool IsLpssI2c(TUint32 aId)
 	{
 	if ((aId & 0xFFFF) != 0x8086)
@@ -94,6 +117,7 @@ void X64StartI2cTouch()
 			if (!IsLpssI2c(id))
 				continue;
 			++found;
+			PowerUp(dev, fn);
 			const TUint32 bar = XkPciRead(0, dev, fn, 0x10) & ~0xFu;
 			XkPciWrite(0, dev, fn, 0x04, XkPciRead(0, dev, fn, 0x04) | 0x6);
 			DPlatChunkHw* mmio;

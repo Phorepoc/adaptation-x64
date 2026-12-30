@@ -126,15 +126,17 @@ extern "C" int phe_usb_board_hc(const char* aKind, int aN, struct phe_usb_hc_cfg
 		return -1;
 	aCfg->base = gXhci[aN].iBase;
 	aCfg->size = gXhci[aN].iSize;
-	aCfg->irq = -1;							// no interrupt line
-	static TUint32 bound;					// the stack asks several times
+	static TUint32 bound, messages;			// the stack asks several times
 	if (!(bound & 1u << aN))
 		{
 		bound |= 1u << aN;
 		const SPciLoc& l = gXhci[aN].iLoc;
 		const TInt r = X64MsiBind(l.iBus, l.iDev, l.iFn, &MsiIsr, NULL);
+		if (r == KErrNone)
+			messages |= 1u << aN;
 		Kern::Printf("[usbh] xHCI at %02x:%02x.%d: %s (%d)", l.iBus, l.iDev, l.iFn, r == KErrNone ? "interrupts as messages" : "polled", r);
 		}
+	aCfg->irq = (messages & 1u << aN) ? PHE_USB_IRQ_MESSAGE : PHE_USB_IRQ_NONE;
 	return 0;
 	}
 

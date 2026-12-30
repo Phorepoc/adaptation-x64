@@ -8,7 +8,8 @@
 // No ACPI yet: every LPSS I2C function on the PCI bus (Sunrise Point-LP 8086:9d60..9d63, Sunrise Point-H a368..a36b) is
 // brought up and probed for a GT9xx at 0x5D / 0x14, which is what the ACPI device (GDIX1001, _CRS = the bus + address)
 // would have named. The INT GPIO is not used; polling at 100 Hz is enough for a pointer. X64_TODO: _CRS + the GPIO
-// interrupt, multi-touch (only the first point drives the pointer now).
+// interrupt, multi-touch (only the first point drives the pointer now). Until it is touched, and from two seconds after the last
+// touch, it is polled every KIdlePollMs only.
 //
 // XK_TOUCH_ROTATE = quarter turns clockwise from the controller's coordinates to the screen (the board's setting).
 // Quiet when there is no LPSS I2C controller (QEMU, VirtualBox): one log line.
@@ -28,6 +29,8 @@ void X64DisplayKick();				// xk_display.cpp: an input event -> a display pass no
 #endif
 
 static const TInt KPollMs = 10;
+static const TInt KIdlePollMs = 30;
+static const TInt KIdleAfterMs = 2000;
 static const TInt KLpssClkMhz = 120;
 
 static TUint32 MmioRead(void* aCtx, TInt aReg) { return *(volatile TUint32*)((TLinAddr)aCtx + aReg); }
@@ -38,13 +41,14 @@ static TInt I2cXfer(void* aCtx, TUint8 aAddr, const TUint8* aW, TInt aWlen, TUin
 class DI2cTouch
 	{
 public:
-	DI2cTouch() : iTimer(&TimerCb, this), iDfc(&PollDfc, this, 1), iDown(EFalse) {}
+	DI2cTouch() : iTimer(&TimerCb, this), iDfc(&PollDfc, this, 1), iDown(EFalse), iQuietMs(KIdleAfterMs) {}
 	DwI2c::TDwRegs iRegs;
 	Gt9xx::TDevice iDev;
 	NTimer iTimer;
 	TDfc iDfc;
 	TBool iDown;
 	TInt iW, iH;
+	TInt iQuietMs;							// since the last touch
 	static void TimerCb(TAny* aSelf) { ((DI2cTouch*)aSelf)->iDfc.Add(); }
 	static void PollDfc(TAny* aSelf) { ((DI2cTouch*)aSelf)->Poll(); }
 	void Poll();
@@ -73,7 +77,11 @@ void DI2cTouch::Poll()
 			iDown = EFalse;
 			}
 		}
-	iTimer.OneShot(NKern::TimerTicks(KPollMs));
+	if (iDown)
+		iQuietMs = 0;
+	const TInt ms = iQuietMs < KIdleAfterMs ? KPollMs : KIdlePollMs;
+	iQuietMs = Min(iQuietMs + ms, KIdleAfterMs);
+	iTimer.OneShot(NKern::TimerTicks(ms));
 	}
 
 // The firmware leaves a controller that it does not use powered down (PCI power state D3): its registers then read 0xFF.

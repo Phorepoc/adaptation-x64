@@ -16,7 +16,7 @@
 # Paths: PHOREPOC_PDK, PHOREPOC_CORE, PHOREPOC_SYMBIAN, PHOREPOC_BUILD as the 32-bit recipe; PHOREPOC_KERNEL_LP64 = the
 # kernel-lp64 checkout (default: beside the pdk). Input: $PHOREPOC_BUILD/rom/romfiles64.bin. Output: $KOUT/ekern.
 # Settings: SCREEN=WxH (default 360x640), SCALE=n (default 2), TRACE=<hex>, CPUS is the VM's.
-# USB_HOST=1: USB keyboards, mice and gamepads (needs the pheusb repository, PHEUSB = its checkout).
+# USB_HOST=1: USB keyboards, mice, gamepads and RTL8152/8153 network adapters (needs the pheusb repository, PHEUSB = its checkout).
 # CRASH_RESTART=N (with TIER): N seconds after the report of a kernel crash the machine restarts; 0 or unset = it stops there.
 # TIER=kernel|files|network: a headless kernel -- no display, input, sound, camera or graphics driver -- for the ROM of
 # that tier: kernel = serial port, clock, power; files = + the local media stack (ATA, AHCI, the RAM drive); network = +
@@ -216,10 +216,10 @@ cc "$OBJ/b" "" "$BRD/xk_acpiec.cpp"
 if [ "${USB_HOST:-0}" = 1 ]; then
   PHEUSB="${PHEUSB:-$HERE/../pheusb}"; UH="$PHEUSB/os/src/usbhost"; UF="$PHEUSB/os/third_party/freebsd-usb"
   [ -f "$UH/build_bsd.sh" ] && [ -d "$UF" ] || { echo "kernel.sh: USB_HOST=1 needs pheusb at $PHEUSB"; exit 1; }
-  ARCH=x64 HC=xhci FB="$UF" bash "$UH/build_bsd.sh" "$OBJ/usbhost" > "$OBJ/usbhost.log" 2>&1 || { tail -20 "$OBJ/usbhost.log"; exit 1; }
+  ARCH=x64 HC=xhci URE=1 FB="$UF" bash "$UH/build_bsd.sh" "$OBJ/usbhost" > "$OBJ/usbhost.log" 2>&1 || { tail -20 "$OBJ/usbhost.log"; exit 1; }
   cp "$OBJ/usbhost/usbhost_bsd.o" "$OBJ/b/"
   USBI="$MED $SD -I $UH -I $BRD -DXK_USB_NO_LDD"
-  cc "$OBJ/b" "$USBI" "$BRD/xk_usbhost.cpp"; cc "$OBJ/b" "$USBI" "$UH/ekern/phe_usb_ekern.cpp"; cc "$OBJ/b" "$USBI" "$UH/ekern/phe_usb_hid_ekern.cpp"
+  cc "$OBJ/b" "$USBI" "$BRD/xk_usbhost.cpp"; cc "$OBJ/b" "$USBI" "$BRD/xk_usbnet.cpp"; cc "$OBJ/b" "$USBI" "$UH/ekern/phe_usb_ekern.cpp"; cc "$OBJ/b" "$USBI" "$UH/ekern/phe_usb_hid_ekern.cpp"
 fi
 fi
 [ "$fails" = 0 ] || { echo "kernel.sh: $fails board files failed (logs in $OBJ/b)"; exit 1; }

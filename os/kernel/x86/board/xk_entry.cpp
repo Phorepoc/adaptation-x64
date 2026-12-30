@@ -469,6 +469,7 @@ void X64StartI2cTouch();			// xk_i2ctouch.cpp: a Goodix touch screen on the LPSS
 void X64StartAcpiEc();				// xk_acpiec.cpp: the ACPI embedded controller (battery / AC through its RAM)
 #ifdef XK_USB_HOST
 void X64StartUsbHost();
+void X64StartUsbNet();				// xk_usbnet.cpp: a USB Ethernet adapter as the network card
 #endif
 void X64StartNetwork();				// xk_e1000.cpp: the e1000 NIC + Ethernet LDD
 void X64StartSound();				// xk_sound.cpp: AC'97 or HD Audio
@@ -544,6 +545,7 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 	X64StartI2cTouch();
 	X64StartAcpiEc();
 #ifdef XK_USB_HOST
+	X64StartUsbNet();					// its adapters' client, before it finds them
 	X64StartUsbHost();					// xk_usbhost.cpp: pheusb on the xHCI controller + USB keyboards / pointers (USB_HOST=1)
 #endif
 	X64StartNetwork();					// the e1000 NIC + the Ethernet LDD

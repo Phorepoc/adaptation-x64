@@ -377,7 +377,14 @@ extern "C" DLogicalDevice* X64CreateLdd_enet()
 	return CreateLogicalDevice_enet();
 	}
 
+#ifdef XK_USB_HOST
+DPhysicalDevice* X64UsbNetPdd();
+#endif
 extern "C" DPhysicalDevice* X64CreatePdd_e1000()
 	{
+#ifdef XK_USB_HOST
+	if (!TheNic)
+		return X64UsbNetPdd();								// xk_usbnet.cpp
+#endif
 	return TheNic ? new DE1000Factory : NULL;				// no NIC: DeviceLoad reports KErrNoMemory
 	}

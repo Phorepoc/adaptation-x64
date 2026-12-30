@@ -7,9 +7,7 @@
 //
 // Header-only and I/O-agnostic (port reads/writes are callbacks), so the host test drives it against a mock EC.
 // Where the ports come from: the ECDT table when the firmware has one (EC_CONTROL / EC_DATA generic addresses), else
-// the conventional 0x66 / 0x62 when the DSDT names a PNP0C09 device. What the EC's RAM holds (battery capacity, rate,
-// AC state ...) is board-specific: the DSDT's EC OperationRegion fields say which offset is which, read once from the
-// board's own acpidump and kept as a table (AcpiEc::TBatteryMap) -- no AML interpreter in the kernel.
+// the conventional 0x66 / 0x62 when the DSDT names a PNP0C09 device. Where the battery is in the EC's RAM: FindBattery below.
 #ifndef XK_ACPIEC_H
 #define XK_ACPIEC_H
 
@@ -119,54 +117,170 @@ namespace AcpiEc
 	// xboot (identity-mapped, before paging moves): the EC's data port from the RSDT's tables -- ECDT first, else the
 	// conventional 0x62 when the DSDT names PNP0C09. 0 = no EC, or an ECDT whose command port is not data + 4 (the one
 	// layout the hand-over word carries: data port << 16 in KX64SuperSmiCmd, xk_board.h).
-	inline TUint16 DataPortFromRsdt(const TUint32* aRsdt)
+	// aDsdt: the DSDT, if there is one.
+	inline TUint16 DataPortFromRsdt(const TUint32* aRsdt, const TUint8** aDsdt)
 		{
 		if (!aRsdt || aRsdt[0] != 0x54445352u)						// "RSDT"
 			return 0;
-		TUint16 ecPort = 0;
+		TUint16 ecPort = 0, ecdtPort = 0;
+		TBool ecdt = EFalse;
 		for (TUint i = 0; i < (aRsdt[1] - 36) / 4; ++i)
 			{
 			const TUint8* t = (const TUint8*)(TLinAddr)aRsdt[9 + i];
 			TUint16 c, d;
 			if (*(const TUint32*)t == 0x54444345u && PortsFromEcdt(t, *(const TUint32*)(t + 4), c, d))	// "ECDT"
-				return c == d + 4 ? d : 0;
+				{ ecdt = ETrue; ecdtPort = c == d + 4 ? d : 0; }
 			if (*(const TUint32*)t == 0x50434146u)					// "FACP" -> its DSDT
 				{
 				const TUint8* dsdt = (const TUint8*)(TLinAddr)*(const TUint32*)(t + 40);
-				if (dsdt && *(const TUint32*)dsdt == 0x54445344u && DsdtHasEc(dsdt, *(const TUint32*)(dsdt + 4)))
-					ecPort = 0x62;
+				if (dsdt && *(const TUint32*)dsdt == 0x54445344u)
+					{
+					*aDsdt = dsdt;
+					if (DsdtHasEc(dsdt, *(const TUint32*)(dsdt + 4)))
+						ecPort = 0x62;
+					}
 				}
 			}
-		return ecPort;
+		return ecdt ? ecdtPort : ecPort;
 		}
 #endif
 
-	// a board's battery fields in EC RAM (offsets from its DSDT's EC OperationRegion; 0xFF = absent)
-	struct TBatteryMap
+	// ---- the battery. Which bytes of the EC's RAM hold it is said by the DSDT alone: an OperationRegion in the space
+	// EmbeddedControl and the named fields in it (ACPI 6.5, 20.2.5.2 and 20.2.4; 20.2.2 for the names). No AML is run here: the
+	// methods (_BST, _PSR) are the maker's, so only a set of field names whose meaning is known is accepted.
+	struct TBatteryFields
 		{
-		TUint8 iAcByte, iAcMask;		// AC adapter present
-		TUint8 iRemaining;			// 16-bit remaining capacity (mAh or mWh, the same unit as iFull)
-		TUint8 iFull;				// 16-bit last full charge capacity
-		TUint8 iState, iChargingMask;		// battery state byte, its "charging" bit
+		TUint8 iPower;				// bit 0: mains power, bit 1: the battery is there
+		TUint8 iState;				// _BST's state: bit 0 discharging, bit 1 charging
+		TUint8 iVolts;				// 16 bits, mV
+		TUint8 iPercent;
 		};
 
-	struct TBattery { TBool iAc; TBool iCharging; TInt iPercent; };
+	struct TBattery { TBool iMains; TBool iPresent; TBool iCharging; TInt iPercent; TInt iMilliVolts; };
 
-	inline TInt ReadBattery(const TIo& aIo, const TBatteryMap& aMap, TBattery& aOut)
+	// PkgLength at aAt (moved behind it); -1 when it leaves the table
+	inline TInt PkgLength(const TUint8* aAml, TUint32 aEnd, TUint32& aAt)
 		{
-		TUint8 ac = 0, st = 0;
-		TUint16 rem = 0, full = 0;
-		TInt r = Read(aIo, aMap.iAcByte, ac);
-		if (r == KErrNone) r = Read16(aIo, aMap.iRemaining, rem);
-		if (r == KErrNone) r = Read16(aIo, aMap.iFull, full);
-		if (r == KErrNone && aMap.iState != 0xFF) r = Read(aIo, aMap.iState, st);
+		if (aAt >= aEnd)
+			return -1;
+		const TUint8 lead = aAml[aAt++];
+		const TUint32 more = lead >> 6;
+		if (!more)
+			return lead & 0x3F;
+		if (aAt + more > aEnd)
+			return -1;
+		TUint32 len = lead & 0x0F;
+		for (TUint32 i = 0; i < more; ++i)
+			len |= (TUint32)aAml[aAt++] << (4 + 8 * i);
+		return (TInt)len;
+		}
+
+	inline TUint32 Seg(const TUint8* aP)
+		{ return (TUint32)aP[0] | (TUint32)aP[1] << 8 | (TUint32)aP[2] << 16 | (TUint32)aP[3] << 24; }
+
+	// the last segment of the NameString at aAt (moved behind it); 0 = none
+	inline TUint32 LastSeg(const TUint8* aAml, TUint32 aEnd, TUint32& aAt)
+		{
+		while (aAt < aEnd && (aAml[aAt] == '\\' || aAml[aAt] == '^'))
+			++aAt;
+		if (aAt >= aEnd)
+			return 0;
+		TUint32 n = 1;
+		if (aAml[aAt] == 0x2E)
+			{ n = 2; ++aAt; }
+		else if (aAml[aAt] == 0x2F && aAt + 1 < aEnd)
+			{ n = aAml[aAt + 1]; aAt += 2; }
+		if (!n || aAt + 4 * n > aEnd)
+			return 0;
+		aAt += 4 * n;
+		return Seg(aAml + aAt - 4);
+		}
+
+	inline TBool FindBattery(const TUint8* aAml, TUint32 aLen, TBatteryFields& aOut)
+		{
+		const TInt KRegions = 4;
+		TUint32 region[KRegions];
+		TInt regions = 0;
+		for (TUint32 i = 0; i + 8 < aLen && regions < KRegions; ++i)
+			{
+			if (aAml[i] != 0x5B || aAml[i + 1] != 0x80)
+				continue;
+			TUint32 at = i + 2;
+			const TUint32 name = LastSeg(aAml, aLen, at);
+			if (name && at < aLen && aAml[at] == 0x03)
+				region[regions++] = name;
+			}
+		static const struct { char iName[5]; TUint8 iBits; } KWanted[4] = { {"ECWR", 8}, {"B1ST", 8}, {"B1FV", 16}, {"BPCN", 8} };
+		TInt found[4] = { -1, -1, -1, -1 };
+		for (TUint32 i = 0; i + 8 < aLen; ++i)
+			{
+			if (aAml[i] != 0x5B || aAml[i + 1] != 0x81)
+				continue;
+			TUint32 at = i + 2;
+			const TInt len = PkgLength(aAml, aLen, at);
+			if (len < 0 || (TUint32)len > aLen - (i + 2))
+				continue;
+			const TUint32 end = i + 2 + (TUint32)len;
+			const TUint32 name = LastSeg(aAml, end, at);
+			TInt r = 0;
+			while (r < regions && region[r] != name)
+				++r;
+			if (!name || r == regions)
+				continue;
+			++at;									// FieldFlags
+			TUint32 bit = 0;
+			while (at < end)
+				{
+				const TUint8 c = aAml[at];
+				if (c == 0x01)						// AccessField
+					{ at += 3; continue; }
+				if (c == 0x03)						// ExtendedAccessField
+					{ at += 4; continue; }
+				if (c == 0x02)						// ConnectField: none in an EC's region
+					break;
+				TUint32 seg = 0;
+				if (c == 0x00)						// ReservedField
+					++at;
+				else if (at + 4 < end)
+					{ seg = Seg(aAml + at); at += 4; }
+				else
+					break;
+				const TInt bits = PkgLength(aAml, end, at);
+				if (bits < 0)
+					break;
+				for (TInt w = 0; seg && w < 4; ++w)
+					if (seg == Seg((const TUint8*)KWanted[w].iName) && bits == KWanted[w].iBits && !(bit & 7) && bit / 8 < 0xFF)
+						found[w] = (TInt)(bit / 8);
+				bit += (TUint32)bits;
+				}
+			}
+		for (TInt w = 0; w < 4; ++w)
+			if (found[w] < 0)
+				return EFalse;
+		aOut.iPower = (TUint8)found[0];
+		aOut.iState = (TUint8)found[1];
+		aOut.iVolts = (TUint8)found[2];
+		aOut.iPercent = (TUint8)found[3];
+		return ETrue;
+		}
+
+	// KErrCorrupt: these bytes are not a battery's after all
+	inline TInt ReadBattery(const TIo& aIo, const TBatteryFields& aF, TBattery& aOut)
+		{
+		TUint8 power = 0, state = 0, percent = 0;
+		TUint16 mv = 0;
+		TInt r = Read(aIo, aF.iPower, power);
+		if (r == KErrNone) r = Read(aIo, aF.iState, state);
+		if (r == KErrNone) r = Read16(aIo, aF.iVolts, mv);
+		if (r == KErrNone) r = Read(aIo, aF.iPercent, percent);
 		if (r != KErrNone)
 			return r;
-		aOut.iAc = (ac & aMap.iAcMask) != 0;
-		aOut.iCharging = aMap.iState != 0xFF && (st & aMap.iChargingMask) != 0;
-		aOut.iPercent = full ? (TInt)((TUint32)rem * 100 / full) : -1;
-		if (aOut.iPercent > 100) aOut.iPercent = 100;
-		return KErrNone;
+		aOut.iMains = (power & 1) != 0;
+		aOut.iPresent = (power & 2) != 0;
+		aOut.iCharging = (state & 2) != 0;
+		aOut.iPercent = percent;
+		aOut.iMilliVolts = mv;
+		return aOut.iPresent && (percent > 100 || mv < 2500 || mv > 25000) ? KErrCorrupt : KErrNone;
 		}
 	}
 

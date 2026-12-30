@@ -39,4 +39,9 @@ const TUint32 KX64AcpiValid  = 0x80000000u;
 // counts 32 bits (FADT TMR_VAL_EXT; else 24) | KX64AcpiValid. 0 = none. Tickless cpu 0 measures its sleep with it (xk_irq.cpp).
 const TInt KX64SuperPmTmr    = 1;
 
+// the battery's bytes in the embedded controller's RAM (xk_acpiec.h), in the super page behind the machine configuration
+const TUint32 KX64EcBatteryOffset = 0xD00;
+const TUint32 KX64EcBatteryMagic  = 0x54544142u;		// "BATT"; anything else = none found
+struct SX64EcBattery { TUint32 iMagic; TUint8 iPower, iState, iVolts, iPercent; };
+
 #endif

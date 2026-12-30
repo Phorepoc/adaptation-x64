@@ -475,10 +475,10 @@ static void FindPowerOff(TUint32 aInfo, TInt* aSp)
 		}
 	}
 
-// GPD Win 2 port: the ACPI embedded controller (xk_acpiec.h, xk_acpiec.cpp): its data port, from the ECDT or a DSDT
+// The ACPI embedded controller (xk_acpiec.h, xk_acpiec.cpp): its data port, from the ECDT or a DSDT
 // PNP0C09, in the upper half of KX64SuperSmiCmd (SMI_CMD is an I/O port: 16 bits; iReserved[] has no free word)
 #include "xk_acpiec.h"
-static void FindEc(TUint32 aInfo, TInt* aSp)
+static void FindEc(TUint32 aInfo, TInt* aSp, TUint32 aSuper)
 	{
 	TUint32 total = *(TUint32*)(TLinAddr)aInfo;
 	for (TUint32 off=8; off<total; )
@@ -489,8 +489,17 @@ static void FindEc(TUint32 aInfo, TInt* aSp)
 		if (tag[0]==14 || tag[0]==15)
 			{
 			const TUint32* rsdt = (const TUint32*)(TLinAddr)*(const TUint32*)((const TUint8*)(tag+2)+16);
-			const TUint16 ec = AcpiEc::DataPortFromRsdt(rsdt);
+			const TUint8* dsdt = 0;
+			const TUint16 ec = AcpiEc::DataPortFromRsdt(rsdt, &dsdt);
 			aSp[KX64SuperSmiCmd] = (TInt)(((TUint32)aSp[KX64SuperSmiCmd] & 0xFFFFu) | ((TUint32)ec << 16));
+			SX64EcBattery& e = *(SX64EcBattery*)(TLinAddr)(aSuper + KX64EcBatteryOffset);
+			e.iMagic = 0;
+			AcpiEc::TBatteryFields f;
+			if (ec && dsdt && AcpiEc::FindBattery(dsdt, *(const TUint32*)(dsdt + 4), f))
+				{
+				e.iPower = f.iPower; e.iState = f.iState; e.iVolts = f.iVolts; e.iPercent = f.iPercent;
+				e.iMagic = KX64EcBatteryMagic;
+				}
 			return;
 			}
 		off += (tag[1]+7)&~7u;
@@ -846,7 +855,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	Trace("CPUs reported by the ACPI MADT", n);
 	}
 	FindPowerOff(aMultibootInfo, sp.iReserved);				// [14..15], xk_board.h
-	FindEc(aMultibootInfo, sp.iReserved);					// GPD Win 2 port: the EC data port, xk_acpiec.h
+	FindEc(aMultibootInfo, sp.iReserved, superPhys);			// the ACPI embedded controller and its battery, xk_acpiec.h
 	Trace("ACPI S5 PM1a (port | SLP_TYP<<16)", (TUint32)sp.iReserved[KX64SuperPm1a]);
 	Trace("ACPI PM1 event block (port | len<<16)", (TUint32)sp.iReserved[KX64SuperPm1Evt]);
 	Trace("ACPI SCI (irq | ACPI_ENABLE<<16)", (TUint32)sp.iReserved[KX64SuperSci]);

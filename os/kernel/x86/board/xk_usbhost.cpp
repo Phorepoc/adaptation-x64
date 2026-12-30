@@ -169,8 +169,10 @@ TInt UsbhostLddInstall();				// pheusb: ldd/usbhost_ldd.cpp (the USBHUBDRIVER an
 // F9 = a short press of the phone's power key, F10 = its Menu key
 typedef TInt (*TPheUsbKeyRemap)(TInt aStdKey);
 void PheUsbHidStart(TInt aWidth, TInt aHeight, TPheUsbKeyRemap aRemap);
+void X64PowerButtonInput();				// xk_power.cpp
 static TInt BoardKey(TInt aStd)
 	{
+	X64PowerButtonInput();
 	return aStd == EStdKeyF9 ? EStdKeyDevice2 : aStd == EStdKeyF10 ? EStdKeyApplication0 : aStd;
 	}
 #ifndef XK_SCREEN_W

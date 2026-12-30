@@ -544,7 +544,7 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 	X64StartI2cTouch();
 	X64StartAcpiEc();
 #ifdef XK_USB_HOST
-	X64StartUsbHost();					// usbhost/xk_usbhost.cpp: pheusb on the xHCI controller + USB keyboards / pointers (USB_HOST=1)
+	X64StartUsbHost();					// xk_usbhost.cpp: pheusb on the xHCI controller + USB keyboards / pointers (USB_HOST=1)
 #endif
 	X64StartNetwork();					// the e1000 NIC + the Ethernet LDD
 	X64StartSound();					// AC'97 audio (its LDD/PDD load by file name, like the NIC's)

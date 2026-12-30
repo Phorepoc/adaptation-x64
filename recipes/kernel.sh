@@ -16,6 +16,7 @@
 # Paths: PHOREPOC_PDK, PHOREPOC_CORE, PHOREPOC_SYMBIAN, PHOREPOC_BUILD as the 32-bit recipe; PHOREPOC_KERNEL_LP64 = the
 # kernel-lp64 checkout (default: beside the pdk). Input: $PHOREPOC_BUILD/rom/romfiles64.bin. Output: $KOUT/ekern.
 # Settings: SCREEN=WxH (default 360x640), SCALE=n (default 2), TRACE=<hex>, CPUS is the VM's.
+# USB_HOST=1: USB keyboards, mice and gamepads (needs the pheusb repository, PHEUSB = its checkout).
 # CRASH_RESTART=N (with TIER): N seconds after the report of a kernel crash the machine restarts; 0 or unset = it stops there.
 # TIER=kernel|files|network: a headless kernel -- no display, input, sound, camera or graphics driver -- for the ROM of
 # that tier: kernel = serial port, clock, power; files = + the local media stack (ATA, AHCI, the RAM drive); network = +
@@ -70,6 +71,7 @@ DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D_
 [ -z "$TIER" ] || DEFS="$DEFS -DXK_HEADLESS=$TL"
 [ -z "${CRASH_RESTART:-}" ] || DEFS="$DEFS -DXK_CRASH_RESTART=$CRASH_RESTART"
 [ -z "${KHEAP_MIN:-}" ] || DEFS="$DEFS -DXK_KHEAP_MIN=$KHEAP_MIN"
+[ "${USB_HOST:-0}" != 1 ] || DEFS="$DEFS -DXK_USB_HOST=1"
 [ -z "${KHEAP_MAX:-}" ] || DEFS="$DEFS -DXK_KHEAP_MAX=$KHEAP_MAX"
 MM="-I $X64/mm -I $EKA/include/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible/mmu \
     -I $EKA/include/memmodel/epoc/mmubase -I $EKA/memmodel/epoc/mmubase"
@@ -209,6 +211,16 @@ cc "$OBJ/b" "$CAMI $MED" "$BRD/xk_camerasc.cpp"
 cc "$OBJ/b" "-DXK_LP64_MEDIA=1 -DXK_LP64_DISPLAY=1 -DXK_LP64_POWER=1 -DXK_LP64_KEYBOARD=1 -DXK_LP64_SOUND=1 -DXK_LP64_NET=1 -DXK_LP64_SGRESOURCE=1" "$X64/xk_lp64.cpp"
 cc "$OBJ/b" "$SD -DXK_TOUCH_ROTATE=${TOUCH_ROTATE:-0}" "$BRD/xk_i2ctouch.cpp"
 cc "$OBJ/b" "" "$BRD/xk_acpiec.cpp"
+# USB_HOST=1: USB keyboards, mice and gamepads: the FreeBSD USB stack with its xHCI driver from pheusb (PHEUSB = its checkout,
+# default: beside this repository), its kernel side and its HID client; no USB logical devices.
+if [ "${USB_HOST:-0}" = 1 ]; then
+  PHEUSB="${PHEUSB:-$HERE/../pheusb}"; UH="$PHEUSB/os/src/usbhost"; UF="$PHEUSB/os/third_party/freebsd-usb"
+  [ -f "$UH/build_bsd.sh" ] && [ -d "$UF" ] || { echo "kernel.sh: USB_HOST=1 needs pheusb at $PHEUSB"; exit 1; }
+  ARCH=x64 HC=xhci FB="$UF" bash "$UH/build_bsd.sh" "$OBJ/usbhost" > "$OBJ/usbhost.log" 2>&1 || { tail -20 "$OBJ/usbhost.log"; exit 1; }
+  cp "$OBJ/usbhost/usbhost_bsd.o" "$OBJ/b/"
+  USBI="$MED $SD -I $UH -I $BRD -DXK_USB_NO_LDD"
+  cc "$OBJ/b" "$USBI" "$BRD/xk_usbhost.cpp"; cc "$OBJ/b" "$USBI" "$UH/ekern/phe_usb_ekern.cpp"; cc "$OBJ/b" "$USBI" "$UH/ekern/phe_usb_hid_ekern.cpp"
+fi
 fi
 [ "$fails" = 0 ] || { echo "kernel.sh: $fails board files failed (logs in $OBJ/b)"; exit 1; }
 echo "compiled in $(( $(date +%s) - t0 )) s"

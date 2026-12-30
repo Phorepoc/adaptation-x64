@@ -104,6 +104,13 @@ static const TInt KPowerKeyHoldMs = 6000;
 // Somebody who presses another key or touches the screen meanwhile is answering the menu: the power key is let go, and the menu
 // stays. Not before this time, or the press would be too short to open the menu.
 static const TInt KPowerKeyMenuMs = 3000;
+// How long a press without an answer lasts. A computer with a battery is carried around, its button is pressed by a person who looks
+// at the screen: the menu, nothing more. Elsewhere nobody may be there to answer (a virtual machine told to shut down): off.
+static TInt PowerKeyHoldMs()
+	{
+	const SX64EcBattery& e = *(const SX64EcBattery*)((const TUint8*)&Kern::SuperPage() + KX64EcBatteryOffset);
+	return e.iMagic == KX64EcBatteryMagic ? KPowerKeyMenuMs : KPowerKeyHoldMs;
+	}
 
 class TX64PowerButton
 	{
@@ -184,10 +191,11 @@ void TX64PowerButton::PressDfc(TAny* aPtr)
 	e.Set(TRawEvent::EKeyDown, EStdKeyDevice2);
 	Kern::AddEvent(e);
 	X64DisplayKick();
-	Kern::Printf("[power] power button -> power key held %d ms (SysAp: switch off)", KPowerKeyHoldMs);
+	const TInt hold = PowerKeyHoldMs();
+	Kern::Printf("[power] power button -> power key held %d ms (SysAp: %s)", hold, hold < KPowerKeyHoldMs ? "menu" : "switch off");
 	b.iPressed = NKern::TickCount();
 	b.iAnswered = EFalse;
-	b.iRelease.OneShot(NKern::TimerTicks(KPowerKeyHoldMs));
+	b.iRelease.OneShot(NKern::TimerTicks(hold));
 	}
 
 // a key, a mouse button or a finger went down (thread context)

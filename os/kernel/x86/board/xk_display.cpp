@@ -1214,6 +1214,13 @@ static void RotDfcFn(TAny*)
 	if (w * h * 4 <= KFbMapMax)
 		SetMode(w, h);
 	X64FbW = TheFb.iWidth;  X64FbH = TheFb.iHeight;
+	// A display that keeps its mode, and shows the picture larger as it was drawn than turned back: a panel that stands upright in
+	// the hardware (a handheld PC with a tablet's panel). Turned back, the picture would lie small in its middle.
+	if (X64Rot && Min(X64FbW / X64ScreenW, X64FbH / X64ScreenH) > Min(X64FbW / X64ScreenH, X64FbH / X64ScreenW))
+		{
+		X64Rot = 0;
+		Kern::Printf("[display] the panel cannot turn: the picture stays as it was drawn");
+		}
 	X64Scale = Max(1, Min(X64FbW / DispW(), X64FbH / DispH()));
 	PlaceScreen();
 	memclr((TAny*)TheFbChunk->LinearAddress(), TheFb.iPitch * TheFb.iHeight);

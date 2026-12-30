@@ -5,12 +5,14 @@
 // xHCI driver, its phe_usb_ekern.cpp runs the stack in a kernel DFC thread). It finds the xHCI controllers on
 // the PCI bus (class 0C0330, through the scan in xk_pci.h), turns on memory decode and bus mastering, sizes and maps
 // BAR0 uncached, and lists them for the stack as "xhci" controllers; the stack then takes them from the BIOS, resets
-// and starts them. The INTx line stays disabled at the device (command bit 10): the stack polls at 1 ms.
+// and starts them. A controller's interrupt comes as a message (MSI) and starts a pass of the stack; the INTx line stays disabled at
+// the device (command bit 10). Without a message the stack polls at 1 ms.
 // Built only with USB_HOST=1 (recipes/kernel.sh); called from the kernel's extension start (X64StartUsbHost).
 #include <kernel/kern_priv.h>
 #include <assp.h>
 #include <e32keys.h>
 #include "xk_pci.h"
+#include "xk_interrupt.h"
 
 extern "C" {
 #include "phe_usb_port.h"
@@ -112,13 +114,27 @@ extern "C" int phe_usb_board_init(void)
 	return KErrNone;
 	}
 
+extern "C" void phe_usb_isr(void);					// pheusb: ekern/phe_usb_ekern.cpp
+static void MsiIsr(TAny*)
+	{
+	phe_usb_isr();
+	}
+
 extern "C" int phe_usb_board_hc(const char* aKind, int aN, struct phe_usb_hc_cfg* aCfg)
 	{
 	if (aKind[0] != 'x' || aN < 0 || aN >= gXhciCount)
 		return -1;
 	aCfg->base = gXhci[aN].iBase;
 	aCfg->size = gXhci[aN].iSize;
-	aCfg->irq = -1;							// polled
+	aCfg->irq = -1;							// no interrupt line
+	static TUint32 bound;					// the stack asks several times
+	if (!(bound & 1u << aN))
+		{
+		bound |= 1u << aN;
+		const SPciLoc& l = gXhci[aN].iLoc;
+		const TInt r = X64MsiBind(l.iBus, l.iDev, l.iFn, &MsiIsr, NULL);
+		Kern::Printf("[usbh] xHCI at %02x:%02x.%d: %s (%d)", l.iBus, l.iDev, l.iFn, r == KErrNone ? "interrupts as messages" : "polled", r);
+		}
 	return 0;
 	}
 

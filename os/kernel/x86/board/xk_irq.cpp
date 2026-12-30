@@ -564,6 +564,12 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 #endif
 		NKern::Interrupt(vec - KX64VecIrqBase);	// IOAPIC pin: NIrq::HwIsr runs the handlers and EOIs
 		}
+	else if (vec >= KX64VecMsiBase && vec < KX64VecMsiBase + KX64MaxMsi)
+		{
+		Interrupt::AddTimingEntropy();
+		X64MsiDispatch(vec - KX64VecMsiBase);
+		LapicWr(0xB0, 0);					// (an edge: a message that comes meanwhile waits in the local APIC)
+		}
 	else if (vec != KVecSpurious && vec != SPURIOUS_INTERRUPT_VECTOR)
 		LapicWr(0xB0, 0);					// TRANSFERRED_IRQ_VECTOR etc.: the tail below runs the events
 

@@ -27,10 +27,16 @@
 #include <assp.h>
 #include "xk_board.h"
 #include "xk_interrupt.h"
+#include "xk_pci.h"
 #include "../port/x64ekern/x64_root.h"
 
 static TUint8 IsaMap[16];				// copied from the super page at Init1 (xk_board.h encoding)
 static TUint32 PinReady;				// NIrq[pin] initialised
+static TUint32 BootApicId;				// CPU 0's local-APIC id
+
+struct SMsi { void (*iIsr)(TAny*); TAny* iPtr; };
+static SMsi Msi[KX64MaxMsi];
+static TInt MsiCount;
 
 void X64InterruptInit1()
 	{
@@ -38,6 +44,7 @@ void X64InterruptInit1()
 	for (TInt i=0; i<16; ++i)
 		IsaMap[i] = m[i];
 	NIrq::HwInit1();					// boot CPU: flat logical destination, logical id 1
+	BootApicId = *(volatile TUint32*)(KX64LapicLin + 0x20) >> 24;
 	*(volatile TUint32*)KX64IoApicLin = 1;						// IOAPIC version register
 	TInt pins = 1 + ((*(volatile TUint32*)(KX64IoApicLin+0x10) >> 16) & 0xFF);
 	Kern::Printf("[irq] IOAPIC: %d pins, device vectors 0x%02x+GSI; ISA irq0 -> GSI %d, irq1 -> %d, irq12 -> %d, irq14 -> %d",
@@ -98,6 +105,44 @@ static TInt EnsureInit(TInt aId)
 		return r;
 	__e32_atomic_ior_ord32(&PinReady, 1u<<gsi);
 	return gsi;
+	}
+
+// PCI 3.0, 6.8.1: the capability with id 5; the address is the local APIC's (fixed delivery to one CPU), the data the vector, edge
+TInt X64MsiBind(TInt aBus, TInt aDev, TInt aFn, void (*aIsr)(TAny*), TAny* aPtr)
+	{
+	if (!(XkPciRead(aBus, aDev, aFn, 0x04) & 0x00100000))				// no capability list
+		return KErrNotSupported;
+	TUint32 at = XkPciRead(aBus, aDev, aFn, 0x34) & 0xFC;
+	TUint32 cap = 0;
+	for (TInt i = 0; at >= 0x40 && i < 48; ++i, at = (cap >> 8) & 0xFC)
+		{
+		cap = XkPciRead(aBus, aDev, aFn, at);
+		if ((cap & 0xFF) == 0x05)
+			break;
+		}
+	if (at < 0x40 || (cap & 0xFF) != 0x05)
+		return KErrNotSupported;
+	const TInt n = __e32_atomic_add_ord32(&MsiCount, 1);
+	if (n >= KX64MaxMsi)
+		return KErrInUse;
+	Msi[n].iPtr = aPtr;
+	__atomic_store_n(&Msi[n].iIsr, aIsr, __ATOMIC_RELEASE);
+	const TBool wide = (cap >> 16) & 0x80;								// a 64-bit address: the data lies one dword further on
+	XkPciWrite(aBus, aDev, aFn, at + 4, 0xFEE00000u | BootApicId << 12);
+	if (wide)
+		XkPciWrite(aBus, aDev, aFn, at + 8, 0);
+	const TUint32 data = at + (wide ? 12 : 8);
+	XkPciWrite(aBus, aDev, aFn, data, (XkPciRead(aBus, aDev, aFn, data) & 0xFFFF0000u) | (KX64VecMsiBase + n));
+	XkPciWrite16(aBus, aDev, aFn, 0x04, (TUint16)(XkPciRead(aBus, aDev, aFn, 0x04) | 0x400));	// INTx off
+	XkPciWrite16(aBus, aDev, aFn, at + 2, (TUint16)(((cap >> 16) & ~0x70u) | 1));				// one message, on
+	return KErrNone;
+	}
+
+void X64MsiDispatch(TUint aIndex)
+	{
+	const SMsi& m = Msi[aIndex];
+	if (m.iIsr)
+		(*m.iIsr)(m.iPtr);
 	}
 
 EXPORT_C TInt Interrupt::Bind(TInt aId, TIsr aIsr, TAny* aPtr)

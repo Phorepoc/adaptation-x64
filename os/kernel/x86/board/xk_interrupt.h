@@ -17,8 +17,16 @@ const TInt EX64IrqIdeSec   = 15;
 // Interrupt::Bind(EX64IrqPciRouted | n) = that ISA pin, but level-triggered, active low, as PCI is
 const TInt EX64IrqPciRouted = 0x40;
 
+const TUint KX64VecMsiBase = 0x70;		// message-signalled interrupts (X64MsiBind): one vector each
+const TInt  KX64MaxMsi     = 8;
+
 void X64InterruptInit1();				// variant Init1, boot CPU, interrupts off
 void X64InterruptInit2AP();				// variant Init2AP, on each application processor
 TInt X64IsaToGsi(TInt aId);
+
+// The device at aBus:aDev.aFn sends its interrupts as messages (its PCI MSI capability) to CPU 0 from now on; its INTx is switched off.
+// aIsr runs as an interrupt handler does. Returns KErrNotSupported when the device cannot, KErrInUse when no vector is left.
+TInt X64MsiBind(TInt aBus, TInt aDev, TInt aFn, void (*aIsr)(TAny*), TAny* aPtr);
+void X64MsiDispatch(TUint aIndex);		// (xk_irq.cpp)
 
 #endif

@@ -24,7 +24,7 @@
 #define XK_PROTECT 1			// 0 = leaves everything as the bootstrap set it, to compare
 #endif
 #ifndef XK_SMAP
-#define XK_SMAP 0				// 1 when the copy functions of xe_kernel.cpp open the door (x64_useraccess.h)
+#define XK_SMAP 1				// the copy functions of xe_kernel.cpp open the door (x64_useraccess.h)
 #endif
 
 extern char __code_base[], __utext_base[], __utext_end[], __data_load[], __data_size[];		// ekern.lds

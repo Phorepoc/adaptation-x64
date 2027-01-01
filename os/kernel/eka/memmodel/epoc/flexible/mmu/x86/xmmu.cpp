@@ -26,6 +26,7 @@
 #include "mpager.h"
 #include "mpdalloc.h"
 #include "x64_root.h"
+#include "x64_useraccess.h"
 
 
 TPte PteGlobal;	// =0x100 on processors which support global pages, 0 on processors which don't
@@ -823,6 +824,8 @@ TInt M::DemandPagingFault(TAny* aExceptionInfo)
 	TUint accessPermissions = EUser; // we only allow paging of user memory
 	if((exc.iExcErrorCode&3)==1)
 		return KErrAbort; // PHOREPOC: a page that is there refused a read or an instruction fetch: no page of ours to bring back
+	if((exc.iExcErrorCode&7)==3 && X64_Smap && !(exc.iEflags&(1<<18)))
+		return KErrAbort; // PHOREPOC: the kernel wrote to a page that is there, with the door to user memory closed (SMAP): repeating that would never end
 	if(exc.iExcErrorCode&(1<<1))
 		accessPermissions |= EReadWrite;
 

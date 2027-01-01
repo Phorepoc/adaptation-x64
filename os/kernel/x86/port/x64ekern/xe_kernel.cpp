@@ -47,10 +47,11 @@ extern "C" __attribute__((weak)) void X64_UserRangeFault(TLinAddr aAddr)
 // Fault-recovering copy. 0 = ok, -1 = faulted. IA-32 used the thread's "magic" exception handler
 // (cutils.cia); the kernel's own exception trap does the same job in C++: a #PF inside the copy
 // reaches Exc::Dispatch -> this TExcTrap -> TExcTrap::Exception longjmps back here.
+#include "x64_useraccess.h"
 extern "C" TInt safe_copy(TAny* aDst, const TAny* aSrc, TUint64 aLen)
 	{
 	TInt r = KErrNone;
-	XTRAP(r, XT_DEFAULT, memcpy(aDst, aSrc, (TUint)aLen));
+	XTRAP(r, XT_DEFAULT, X64UserOn(); memcpy(aDst, aSrc, (TUint)aLen); X64UserOff());
 	return r==KErrNone ? 0 : -1;
 	}
 
@@ -73,29 +74,29 @@ static inline void KUCheck(const TAny* aAddr, TInt aLength)
 extern "C" {
 
 EXPORT_C void umemget(TAny* aKernAddr, const TAny* aUserAddr, TInt aLength)
-	{ UserCheck(aUserAddr, aLength); memcpy(aKernAddr, aUserAddr, aLength); }
+	{ UserCheck(aUserAddr, aLength); X64UserOn(); memcpy(aKernAddr, aUserAddr, aLength); X64UserOff(); }
 EXPORT_C void umemget32(TAny* aKernAddr, const TAny* aUserAddr, TInt aLength)
-	{ UserCheck(aUserAddr, aLength); memcpy(aKernAddr, aUserAddr, aLength); }
+	{ UserCheck(aUserAddr, aLength); X64UserOn(); memcpy(aKernAddr, aUserAddr, aLength); X64UserOff(); }
 EXPORT_C void umemput(TAny* aUserAddr, const TAny* aKernAddr, TInt aLength)
-	{ UserCheck(aUserAddr, aLength); memcpy(aUserAddr, aKernAddr, aLength); }
+	{ UserCheck(aUserAddr, aLength); X64UserOn(); memcpy(aUserAddr, aKernAddr, aLength); X64UserOff(); }
 EXPORT_C void umemput32(TAny* aUserAddr, const TAny* aKernAddr, TInt aLength)
-	{ UserCheck(aUserAddr, aLength); memcpy(aUserAddr, aKernAddr, aLength); }
+	{ UserCheck(aUserAddr, aLength); X64UserOn(); memcpy(aUserAddr, aKernAddr, aLength); X64UserOff(); }
 EXPORT_C void umemset(TAny* aUserAddr, const TUint8 aValue, TInt aLength)
-	{ UserCheck(aUserAddr, aLength); memset(aUserAddr, aValue, aLength); }
+	{ UserCheck(aUserAddr, aLength); X64UserOn(); memset(aUserAddr, aValue, aLength); X64UserOff(); }
 
 EXPORT_C void kumemget(TAny* aKernAddr, const TAny* aAddr, TInt aLength)
-	{ KUCheck(aAddr, aLength); memcpy(aKernAddr, aAddr, aLength); }
+	{ KUCheck(aAddr, aLength); X64UserOn(); memcpy(aKernAddr, aAddr, aLength); X64UserOff(); }
 EXPORT_C void kumemget32(TAny* aKernAddr, const TAny* aAddr, TInt aLength)
-	{ KUCheck(aAddr, aLength); memcpy(aKernAddr, aAddr, aLength); }
+	{ KUCheck(aAddr, aLength); X64UserOn(); memcpy(aKernAddr, aAddr, aLength); X64UserOff(); }
 EXPORT_C void kumemput(TAny* aAddr, const TAny* aKernAddr, TInt aLength)
-	{ KUCheck(aAddr, aLength); memcpy(aAddr, aKernAddr, aLength); }
+	{ KUCheck(aAddr, aLength); X64UserOn(); memcpy(aAddr, aKernAddr, aLength); X64UserOff(); }
 EXPORT_C void kumemput32(TAny* aAddr, const TAny* aKernAddr, TInt aLength)
-	{ KUCheck(aAddr, aLength); memcpy(aAddr, aKernAddr, aLength); }
+	{ KUCheck(aAddr, aLength); X64UserOn(); memcpy(aAddr, aKernAddr, aLength); X64UserOff(); }
 EXPORT_C void kumemset(TAny* aAddr, const TUint8 aValue, TInt aLength)
-	{ KUCheck(aAddr, aLength); memset(aAddr, aValue, aLength); }
+	{ KUCheck(aAddr, aLength); X64UserOn(); memset(aAddr, aValue, aLength); X64UserOff(); }
 
 void uumemcpy(TAny* aUserDst, const TAny* aUserSrc, TInt aLength)
-	{ UserCheck(aUserSrc, aLength); UserCheck(aUserDst, aLength); memmove(aUserDst, aUserSrc, aLength); }
+	{ UserCheck(aUserSrc, aLength); UserCheck(aUserDst, aLength); X64UserOn(); memmove(aUserDst, aUserSrc, aLength); X64UserOff(); }
 void uumemcpy32(TAny* aUserDst, const TAny* aUserSrc, TInt aLength)
 	{ uumemcpy(aUserDst, aUserSrc, aLength); }
 
@@ -132,16 +133,20 @@ EXPORT_C TInt Kern::KUSafeInc(TInt& aValue)
 	{
 	KUCheck(&aValue, sizeof(TInt));
 	TInt o;
-	do	{ o = aValue; if (o<=0) return o; }
-	while (!__sync_bool_compare_and_swap(&aValue, o, o+1));
+	X64UserOn();
+	do	o = aValue;
+	while (o>0 && !__sync_bool_compare_and_swap(&aValue, o, o+1));
+	X64UserOff();
 	return o;
 	}
 EXPORT_C TInt Kern::KUSafeDec(TInt& aValue)
 	{
 	KUCheck(&aValue, sizeof(TInt));
 	TInt o;
-	do	{ o = aValue; if (o<=0) return o; }
-	while (!__sync_bool_compare_and_swap(&aValue, o, o-1));
+	X64UserOn();
+	do	o = aValue;
+	while (o>0 && !__sync_bool_compare_and_swap(&aValue, o, o-1));
+	X64UserOff();
 	return o;
 	}
 
@@ -307,6 +312,7 @@ void DThread::EpocThreadFunction(TAny* aPtr)
 	t->iUserThreadState = EUserThreadRunning;
 	TLinAddr base = t->iUserStackRunAddress;
 	TUint size = (TUint)t->iUserStackSize & ~0xFu;
+	X64UserOn();
 	memset((TAny*)base, 0x29, size);
 	TLinAddr top = base + size;
 #ifdef __USERSIDE_THREAD_DATA__
@@ -321,6 +327,7 @@ void DThread::EpocThreadFunction(TAny* aPtr)
 #endif
 	TLinAddr sp = (top - (TUint)info.iTotalSize) & ~(TLinAddr)0xF;
 	memcpy((TAny*)sp, &info, info.iTotalSize);
+	X64UserOff();
 	DProcess* p = t->iOwningProcess;
 	TBool first = (t->iFlags & KThreadFlagOriginal);
 	TLinAddr pc = first ? (TLinAddr)p->iCodeSeg->iEntryPtVeneer : (TLinAddr)p->iReentryPoint;

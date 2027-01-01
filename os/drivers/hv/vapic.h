@@ -77,7 +77,7 @@ public:
 			case 0x390:
 				{
 				if (!l.iDeadline || Mode(l) == KTscDeadline || l.iDeadline <= aNow) return 0;
-				return (THvU32)((l.iDeadline - aNow) >> Shift(l)) + 1;
+				return (THvU32)((l.iDeadline - aNow + (1ull << Shift(l)) - 1) >> Shift(l));		// (rounded up: 0 only when it is over)
 				}
 			case 0x3E0: return l.iDivide;
 			default: return 0;
@@ -143,7 +143,8 @@ public:
 		{
 		TCpu& l = iCpu[aCpu];
 		const THvU32 off = (aMsr - 0x800) << 4;
-		if (!X2(l) || off >= 0x400 || off == 0x310 || off == 0xE0 || (off < 0x80) || (off >= 0x100 && off < 0x280)) return false;
+		if (!X2(l) || off >= 0x400 || off == 0x310 || off == 0xE0 || off < 0x80 || (off >= 0x100 && off < 0x280)) return false;
+		if ((off == 0xB0 || off == 0x280) && aValue) return false;
 		if (off == 0x300) l.iIcrHigh = (THvU32)(aValue >> 32);
 		aWho = Write(aCpu, off, (THvU32)aValue, aNow);
 		return true;

@@ -675,7 +675,7 @@ static inline TUint32 ScreenPixelAt(TInt aX, TInt aY)
 			{ const TInt t = sx;  sx = X64ScreenW - 1 - sy;  sy = t; }
 		else if (X64Rot == 3)
 			{ const TInt t = sx;  sx = sy;  sy = X64ScreenH - 1 - t; }
-		return Shade(TheScreen[sy*ScreenWpl() + sx]);
+		return Shade(TheMirror[sy*X64ScreenW + sx]);			// (the mirror, not the screen: the next pass compares with it)
 		}
 #if XK_VSCREENS
 	for (TInt i=1; i<=TheVScreenCount; ++i)
@@ -685,7 +685,7 @@ static inline TUint32 ScreenPixelAt(TInt aX, TInt aY)
 			continue;
 		const TInt vx = (aX - v.iOx) / X64Scale, vy = (aY - v.iOy) / X64Scale;
 		if (vx < X64ScreenW && vy < X64ScreenH)
-			return v.iPx[vy*X64ScreenW + vx];
+			return v.iMirror[vy*X64ScreenW + vx];
 		}
 #endif
 	return 0;
@@ -823,19 +823,22 @@ static void FlushDfcFn(TAny*)
 			for (TInt x=first; x<=last; ++x)
 				row[x] = Shade(m[x] = src[x]);
 		else
+			{
+			// Each pixel is read ONCE, into the mirror, and the display gets the mirror: the compositor draws while this pass runs, and a
+			// pixel it changed between two reads stood in the mirror but never on the display, where the old one then stayed.
+			for (TInt x=first; x<=last; ++x)
+				m[x] = src[x];
 			for (TInt k=0; k<s; ++k)								// s framebuffer lines per screen line
 				{
 				volatile TUint32* line = row + k*wpl;
 				for (TInt x=first; x<=last; ++x)
 					{
-					const TUint32 p = Shade(src[x]);
+					const TUint32 p = Shade(m[x]);
 					for (TInt j=0; j<s; ++j)
 						line[x*s + j] = p;
 					}
 				}
-		if (s != 1)
-			for (TInt x=first; x<=last; ++x)
-				m[x] = src[x];
+			}
 		++TheFlushedRows;
 		const TInt fy = X64ScreenOy + y*s;							// framebuffer rows fy .. fy+s-1
 		if (fy + s > TheDrawnY && fy < TheDrawnY + KCurH)
@@ -896,7 +899,7 @@ static void FlushDfcFn(TAny*)
 				volatile TUint32* line = vorigin + (y*s + k)*wpl;
 				for (TInt x=first; x<=last; ++x)
 					for (TInt j=0; j<s; ++j)
-						line[x*s + j] = src[x];
+						line[x*s + j] = m[x];
 				}
 			const TInt fy = v.iOy + y*s;
 			if (fy + s > TheDrawnY && fy < TheDrawnY + KCurH)

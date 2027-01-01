@@ -727,12 +727,14 @@ extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle)	// NKIdle, i
 		return;
 	if (n > KMaxIdleMs + 1)
 		n = KMaxIdleMs + 1;
+	// a tick that is due already (asked before the count is read: the count then belongs to the period after it)
+	const TBool tickDue = (LapicRd(0x200 + (KVecTimer >> 5) * 0x10) & (1u << (KVecTimer & 31))) != 0;
 	TUint32 cur = LapicRd(0x390);			// the periodic count still to go in this period
 	if (cur > LapicCountsPerMs)
 		cur = LapicCountsPerMs;
 	PmTmrLook();
 	Cpu0Phase = (LapicCountsPerMs - cur) + Cpu0Carry;
-	Cpu0PhasePm = (TUint64)(LapicCountsPerMs - cur) * KPmHz / LapicCountsPerMs;
+	Cpu0PhasePm = (TUint64)(LapicCountsPerMs - cur) * KPmHz / LapicCountsPerMs + (tickDue ? KPmHz : 0);
 	__atomic_store_n(&Cpu0Tickless, ETrue, __ATOMIC_SEQ_CST);
 	if (__atomic_load_n(&TheScheduler.iCpusNotIdle, __ATOMIC_SEQ_CST) & ~1u)
 		{	// an AP left idle after DoIdle looked: it may have missed the flag (X64_IdleKickCpu0) -- keep ticking
@@ -747,7 +749,7 @@ extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle)	// NKIdle, i
 	// a 1 ms tick due before the switch has its interrupt pending now (the sleep timer has only just started): its
 	// boundary is not counted, and taken as the sleep's expiry it would add a whole sleep -- keep ticking instead
 	// (with the PM timer there is no such risk -- it measures what really passed -- so the sleep goes ahead: the
-	// pending tick wakes cpu 0 at once and is counted exactly; restarting the period here lost its elapsed part)
+	// pending tick wakes cpu 0 at once, its period is in Cpu0PhasePm; restarting the period here lost its elapsed part)
 	if (!PmTmrPort && (LapicRd(0x200 + (KVecTimer >> 5) * 0x10) & (1u << (KVecTimer & 31))))
 		{
 		LapicWr(0x380, LapicCountsPerMs);

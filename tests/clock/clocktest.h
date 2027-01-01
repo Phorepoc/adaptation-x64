@@ -28,7 +28,8 @@ enum TClockControl
 	EClockSample,								// a1 = TClockSample*, a2 = 1: waits for the real-time clock's next second first
 	EClockRead,									// a1 = TClockMsr*; KErrBadDescriptor = the processor does not have it
 	EClockWrite,
-	EClockRestart								// the computer restarts
+	EClockRestart,								// the computer restarts
+	EClockPin									// a1 = the only processor of the calling thread, -1 = any
 	};
 
 #ifndef __KERNEL_MODE__

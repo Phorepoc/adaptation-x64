@@ -36,6 +36,35 @@ static void Compare(const char* aWhat, const TClockSample& a, const TClockSample
 		RDebug::Printf("[clock] %s: kernel %d ms, PM timer %d us, counter %d per kernel ms", aWhat, ticks, (TInt)pmUs, ticks ? (TInt)(tsc / ticks) : 0);
 	}
 
+// A program computes on one processor and nothing else runs: does the clock go on meanwhile? It ends by the processor's counter, as the clock
+// may stand still. aPerMs = the counter per millisecond
+static inline TUint64 Tsc() { TUint32 a, d; __asm__ __volatile__("lfence; rdtsc" : "=a"(a), "=d"(d)); return a | (TUint64)d << 32; }
+static void Steps(TInt aCpu, TInt aPerMs)
+	{
+	Dev.Control(EClockPin, (TAny*)(TLinAddr)aCpu);
+	User::After(200000);
+	const TUint64 t0 = Tsc(), end = t0 + 4000ull * aPerMs;
+	const TUint n0 = User::NTickCount();
+	TUint last = n0, jump = 0;
+	TUint64 at = t0, t = t0, longest = 0;
+	TInt late = 0;
+	while ((t = Tsc()) < end)
+		{
+		const TUint n = User::NTickCount();
+		if (n == last)
+			continue;
+		longest = Max(longest, t - at);
+		if (t - at > 3ull * aPerMs) ++late;
+		jump = Max(jump, n - last);
+		last = n; at = t;
+		}
+	longest = Max(longest, t - at);
+	const TInt ms = (TInt)((t - t0) / aPerMs);
+	RDebug::Printf("[clock] computing on processor %d: %d ms, kernel %d ms, the clock stood still for %d us at most, biggest step %d ms, %d times longer than 3 ms", aCpu, ms,
+		(TInt)(last - n0), (TInt)(longest * 1000 / aPerMs), jump, late);
+	Dev.Control(EClockPin, (TAny*)-1);
+	}
+
 static volatile TBool Stop;
 static TInt Busy(TAny*) { while (!Stop) for (volatile TInt i = 0; i < 100000; ++i) {} return 0; }
 
@@ -53,12 +82,13 @@ static void Speed(const char* aWhat, TInt aThreads, TInt aSeconds)
 	User::After(aSeconds * 1000000);
 	const TClockSample u = Now(EFalse);
 	const TUint32 f = (TUint32)Msr(0x611);
-	TInt mhz[4];
+	TInt mhz[4], awake[4];
 	const TInt base = (TInt)((Msr(0xCE) >> 8) & 0xFF) * 100;
 	for (TInt i = 0; i < 4; ++i)
 		{
 		const TUint64 da = Msr(0xE8, i) - a[i], dm = Msr(0xE7, i) - m[i];
 		mhz[i] = dm ? (TInt)(da * base / dm) : 0;
+		awake[i] = (TInt)(dm * 10000 / (u.iTsc - s.iTsc));		// (MPERF counts at the rate of the TSC, asleep it stands)
 		}
 	const TUint64 tscUs = (u.iTsc - s.iTsc) / (base ? base : 1);
 	const TUint unit = (TUint)(Msr(0x606) >> 8) & 31;
@@ -66,6 +96,7 @@ static void Speed(const char* aWhat, TInt aThreads, TInt aSeconds)
 	const TInt tj = (TInt)(Msr(0x1A2) >> 16) & 0xFF, temp = tj - ((TInt)(Msr(0x1B1) >> 16) & 0x7F);
 	RDebug::Printf("[speed] %s: %d %d %d %d MHz while awake, package %d mW, %d C, status %08x, limit reasons %08x", aWhat, mhz[0], mhz[1], mhz[2], mhz[3], mw, temp,
 		(TUint32)Msr(0x198), (TUint32)Msr(0x64F));
+	RDebug::Printf("[speed] %s: awake %d %d %d %d of 10000", aWhat, awake[0], awake[1], awake[2], awake[3]);
 	Stop = ETrue;
 	for (TInt i = 0; i < aThreads; ++i) { TRequestStatus q; t[i].Logon(q); User::WaitForRequest(q); t[i].Close(); }
 	}
@@ -123,6 +154,9 @@ TInt E32Main()
 		a = b;
 		}
 	Compare("the first seconds", first, a, EFalse);
+	const TUint pm = (a.iPm - first.iPm) & a.iPmMask;
+	const TInt perMs = pm ? (TInt)((a.iTsc - first.iTsc) * 3580 / pm) : 1608000;
+	for (TInt i = 0; i < 4; ++i) Steps(i, perMs);
 	const TClockSample begin = Now(ETrue);
 	a = begin;
 	for (TInt i = 0; i < 20; ++i) User::After(1000000);
@@ -137,7 +171,10 @@ TInt E32Main()
 	Speeds("as the firmware left it");
 	const TUint64 was = Msr(0x199);
 	const TUint top = (TUint)Msr(0x1AD) & 0xFF;		// the highest ratio of one core
-	if (top)
+	const TBool chosen = (Msr(0x770) & 1) != 0;		// the kernel has it on already (xk_speed.cpp)
+	if (chosen)
+		Speed("asleep, longer", 0, 30);
+	if (top && !chosen)
 		{
 		RDebug::Printf("[speed] ratio %d asked on %d processors", top, SetMsr(0x199, top << 8));
 		Speeds("the highest ratio asked");
@@ -146,7 +183,7 @@ TInt E32Main()
 	TUint32 ca, cb, cc, cd;
 	__asm__ __volatile__("cpuid" : "=a"(ca), "=b"(cb), "=c"(cc), "=d"(cd) : "a"(6), "c"(0));
 	RDebug::Printf("[speed] CPUID 6: %08x %08x %08x", ca, cb, cc);
-	if (ca & (1u << 7))						// HWP: the processor chooses by itself (on until the next restart)
+	if ((ca & (1u << 7)) && !chosen)						// HWP: the processor chooses by itself (on until the next restart)
 		{
 		RDebug::Printf("[speed] HWP on, %d processors, range %08x", SetMsr(0x770, 1), (TUint32)Msr(0x771));
 		const TUint32 range = (TUint32)Msr(0x771);

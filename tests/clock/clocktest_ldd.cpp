@@ -77,6 +77,9 @@ TInt DClockChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 		if (r == KErrNone) kumemput(a1, &m, sizeof(m));
 		return r;
 		}
+	case EClockPin:
+		NKern::ThreadSetCpuAffinity(NKern::CurrentThread(), (TInt)(TLinAddr)a1 < 0 ? KCpuAffinityAny : (TUint32)(TLinAddr)a1);
+		return KErrNone;
 	case EClockRestart:
 		NKern::DisableAllInterrupts();
 		Out(0xCF9, 2); Out(0xCF9, 6);

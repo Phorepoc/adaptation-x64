@@ -674,7 +674,8 @@ DVmxVcpu::TWhy DVmxVcpu::Enter()
 	if (ok)
 		{
 		if (!iReady) { WriteControls(); iReady = TRUE; }
-		if (iHostCpu != cpu) WriteHost(cpu);
+		const TBool here = iHostCpu == cpu;					// the last run was on this processor
+		if (!here) WriteHost(cpu);
 		if (!(__atomic_fetch_or(&iVm->iEptCpus, 1u << cpu, __ATOMIC_SEQ_CST) & 1u << cpu)) InvEpt(1, iVm->iEpt.Pointer());
 		if (iStart) WriteGuest();
 		for (TInt i = 0; i < iPuts; ++i) VmWrite(iPut[i].iField, iPut[i].iValue);
@@ -684,7 +685,7 @@ DVmxVcpu::TWhy DVmxVcpu::Enter()
 		if (cr3 != iHostCr3) { iHostCr3 = cr3; VmWrite(EVmHostCr3, cr3); }
 		const TUint64 gs = RdMsr(KMsrGsBase);
 		if (gs != iHostGs) { iHostGs = gs; VmWrite(EVmHostGsBase, gs); }
-		if (LastRun[cpu] != iSerial)
+		if (!here || LastRun[cpu] != iSerial)				// (SWAPGS may have changed one elsewhere since it ran here)
 			{
 			LastRun[cpu] = iSerial;
 			for (TInt i = 0; i < KMsrs; ++i) WrMsr(KMsrName[i], iMsrs[i]);		// (the kernel uses none of them)

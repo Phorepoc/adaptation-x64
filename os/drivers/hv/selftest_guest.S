@@ -318,6 +318,41 @@ start:
 	lea rsi, [rip + m_x2]
 	call puts
 
+	/* from processor to processor, and a SWAPGS before each: the two values stay where they belong */
+	mov ecx, 0xC0000101
+	mov eax, 0x1111
+	xor edx, edx
+	wrmsr
+	inc ecx
+	mov eax, 0x2222
+	wrmsr
+	xor ebx, ebx
+11:	swapgs
+	mov eax, 3
+	vmcall
+	mov ecx, 0xC0000102
+	rdmsr
+	mov r14d, eax
+	dec ecx
+	rdmsr
+	mov ecx, 0x1111
+	mov edx, 0x2222
+	test bl, 1
+	jz 12f
+	xchg ecx, edx
+12:	cmp r14d, ecx
+	jne fail_gs
+	cmp eax, edx
+	jne fail_gs
+	inc ebx
+	cmp ebx, 400
+	jb 11b
+	mov eax, 3
+	mov ebx, 0xFFFF
+	vmcall
+	lea rsi, [rip + m_move]
+	call puts
+
 	/* the SSE registers get a pattern that has to survive exits and other threads */
 	mov rax, 0x5a5a
 	.irp n, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
@@ -369,6 +404,10 @@ fail_cpu:
 	jmp 1f
 fail_x2:
 	lea rsi, [rip + m_fx2]
+	jmp 1f
+fail_gs:
+	mov eax, ebx
+	lea rsi, [rip + m_fgs]
 	jmp 1f
 fail_fp:
 	lea rsi, [rip + m_ffp]
@@ -449,12 +488,14 @@ m_cpu:		.asciz "G1 CPUID OK, MSR fault and hypercall too\n"
 m_timer:	.asciz "G1 TIMER OK: 50 APIC timer interrupts\n"
 m_ipi:		.asciz "G1 IPI OK: 200 round trips between 2 vCPUs\n"
 m_x2:		.asciz "G1 X2APIC OK: 10 TSC deadlines\n"
+m_move:		.asciz "G1 MOVE OK: 400 times to another processor\n"
 m_fp:		.asciz "G1 FP OK: 16 registers kept\n"
 m_done:		.asciz "G1 DONE\n"
 m_bad:		.asciz "G1 FAIL: exception; vector, 2 words, CR2\n"
 m_fmmio:	.asciz "G1 FAIL: a device read gave "
 m_fcpu:		.asciz "G1 FAIL: CPUID, MSR or hypercall, rax "
 m_fx2:		.asciz "G1 FAIL: x2APIC, rax "
+m_fgs:		.asciz "G1 FAIL: the GS bases after a move, number "
 m_ffp:		.asciz "G1 FAIL: FP register, pattern "
 	.balign 8
 hv_guest1_end:

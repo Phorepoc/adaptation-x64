@@ -67,6 +67,11 @@ static TInt VcpuThread(TAny* aVcpu)
 			continue;
 			}
 		if (e.iReason == EHvExitUnknownCall && e.iAddr == 2 && e.iData == 0x1000) { e.iData = 0x1234; continue; }
+		if (e.iReason == EHvExitUnknownCall && e.iAddr == 3)			// the guest goes on on another processor; FFFFh: as before
+			{
+			NKern::ThreadSetCpuAffinity(NKern::CurrentThread(), e.iData != 0xFFFF ? (TUint32)(e.iData % NKern::NumberOfCpus()) : Pin ? (TUint32)LastCpu : KCpuAffinityAny);
+			continue;
+			}
 		if (e.iReason == EHvExitKicked) { if (Ended) break; continue; }
 		if (e.iReason != EHvExitUnknownCall || e.iAddr != 1)
 			{
@@ -158,7 +163,7 @@ static TInt Test()
 	const TInt r2 = One(2, ram, pages);
 	Kern::Printf("[hv] one vCPU: %d, %d checks; two vCPUs: %d, %d checks; failures %d", r1, p1, r2, Passes - p1, Fails);
 	NKern::ThreadSetCpuAffinity(NKern::CurrentThread(), old);
-	const TBool ok = r1 == 0 && r2 == 0 && p1 == 6 && Passes == 13 && span > 0 && irqs >= 2 && !Fails;
+	const TBool ok = r1 == 0 && r2 == 0 && p1 == 7 && Passes == 15 && span > 0 && irqs >= 2 && !Fails;
 	kputs(ok ? "[hv] SELFTEST PASS" : "[hv] SELFTEST BAD");
 	// (threads that did not end may still use the memory)
 	if (r1 != KErrTimedOut && r2 != KErrTimedOut) { Kern::Free(mem); Kern::Free(pages); }

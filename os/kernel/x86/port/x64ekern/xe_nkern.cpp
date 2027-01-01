@@ -74,11 +74,31 @@ extern "C" void X64_CrashWho(NThreadBase* aN);				// ekern/xk_threaddump.cpp
 extern "C" void X64_CrashRestart();							// board/xk_phmon.cpp: CRASH_RESTART
 #endif
 void X64SerialSync();										// xk_serial.cpp: what still waits for the port goes out first
+// A device that masters the bus goes on writing into memory after a crash, into pages that are being reported or, after a warm restart, belong to another
+// system. Its driver names a function here that ends this: called with interrupts off on the crashing processor while others may still run, so it takes no
+// lock, waits only a bounded time and uses nothing but registers.
+static void (*CrashStop[8])();
+static TInt CrashStops;
+TBool X64OnCrash(void (*aFn)())
+	{
+	const TInt i = __e32_atomic_add_ord32(&CrashStops, 1);
+	if (i >= (TInt)(sizeof(CrashStop) / sizeof(CrashStop[0])))
+		return EFalse;
+	CrashStop[i] = aFn;
+	return ETrue;
+	}
+
 void NKern::NotifyCrash(const TAny* /*a0*/, TInt /*a1*/)
 	{
 	// Kern::Fault has already printed the category + reason. (Calling NKFault here would
 	// recurse: the kernel's NKFault ends in Kern::Fault -> NotifyCrash.)
 	NKern::DisableAllInterrupts();
+	for (TInt i = 0; i < (TInt)(sizeof(CrashStop) / sizeof(CrashStop[0])); ++i)
+		if (void (*fn)() = CrashStop[i])
+			{
+			CrashStop[i] = NULL;		// once, also when it crashes itself
+			fn();
+			}
 	X64SerialSync();
 	// who and where -- the current thread and every kernel-text address on its stack
 	// (return addresses, plus some stale ones), for `addr2line -e ekern.elf32` / nm. Bounded.

@@ -27,12 +27,12 @@ TBool X64_LeaveAddressSpaceIfIdle();			// xe_mmu.cpp
 const TInt KX64SuperRootPhys = 0;
 
 // The kernel mappings xboot.cpp makes for what the boot identity map used to reach (the free range between the
-// page-array segments and the page directories, mmboot.h). Low addresses are unmapped once a CPU runs in the high
+// page directories and the IPC alias windows, mmboot.h). Low addresses are unmapped once a CPU runs in the high
 // half: the boot CPU drops its identity entries in X64_KernelEntry, each AP in X64_ApEntry.
-const TLinAddr KX64IoApicLin	= 0xFFFFFF80F2000000ull;	// IOAPIC registers, physical 0xFEC00000 (uncached)
-const TLinAddr KX64LapicLin		= 0xFFFFFF80F2001000ull;	// local APIC registers, physical 0xFEE00000 (uncached)
-const TLinAddr KX64ApTrampLin	= 0xFFFFFF80F2002000ull;	// the AP start-up trampoline page, physical 0x8000
-const TLinAddr KX64RootAreaLin	= 0xFFFFFF80F2010000ull;	// the root area (CPU n's PML4 at +n*0x2000, its PDPT at +0x1000)
+const TLinAddr KX64IoApicLin	= 0xFFFFFF80F5000000ull;	// IOAPIC registers, physical 0xFEC00000 (uncached)
+const TLinAddr KX64LapicLin		= 0xFFFFFF80F5001000ull;	// local APIC registers, physical 0xFEE00000 (uncached)
+const TLinAddr KX64ApTrampLin	= 0xFFFFFF80F5002000ull;	// the AP start-up trampoline page, physical 0x8000
+const TLinAddr KX64RootAreaLin	= 0xFFFFFF80F5010000ull;	// the root area (CPU n's PML4 at +n*0x2000, its PDPT at +0x1000)
 const TUint32  KX64ApTrampPhys	= 0x8000u;					// SIPI vector 0x08
 // ... and the processors the firmware reported (ACPI MADT, enabled local APICs; boot CPU first):
 // iReserved[2] = count (0 = no MADT found: uniprocessor), iReserved[3+n] = local APIC id of CPU n.

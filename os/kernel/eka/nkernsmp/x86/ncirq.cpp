@@ -47,7 +47,7 @@ void DbgMemDump(TLinAddr aBase, TInt aSize)
 
 #if defined(__LP64__)
 // PHOREPOC x86-64: the IOAPIC's kernel mapping (KX64IoApicLin, x64_root.h); low addresses are unmapped after boot
-#define	IO_APIC_BASE			0xFFFFFF80F2000000ull
+#define	IO_APIC_BASE			0xFFFFFF80F5000000ull
 #else
 #define	IO_APIC_BASE			0xFEC00000
 #endif

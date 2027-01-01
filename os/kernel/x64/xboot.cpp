@@ -895,6 +895,9 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 		for (TUint i=0; i<4; ++i)
 			pdpt[4+i] = ((TEntry)(TLinAddr)KernPd + i*KPageSize) | KPermPde;
 		}
+	// the mappings below have a range of their own, behind the page directories and below the IPC alias windows
+	typedef char TFixedMappingsFit[KX64IoApicLin >= ((KPageDirectoryEnd+KChunkMask) & ~(TLinAddr)KChunkMask)
+		&& KX64RootAreaLin+(KX64MaxCpus*2+KX64RootExtra)*KPageSize <= KIPCAlias ? 1 : -1] __attribute__((unused));
 	// the kernel's own mappings of what the identity map reaches (x64_root.h): the identity entries (pdpt[0], [3])
 	// only carry each CPU across its switch to the high half, and that CPU drops them right after
 	MapContiguous(KX64IoApicLin, 0xFEC00000u, KPageSize, KPermHw);

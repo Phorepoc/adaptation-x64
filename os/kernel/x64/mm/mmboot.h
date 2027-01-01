@@ -98,7 +98,7 @@ const TLinAddr KPageTableInfoBase		=__K(0xF0C00000u);
 const TLinAddr KPageTableInfoEnd		=__K(0xF1000000u);
 
 const TLinAddr KPageArraySegmentBase	=__K(0xF1000000u);
-const TLinAddr KPageArraySegmentEnd		=__K(0xF2000000u);
+const TLinAddr KPageArraySegmentEnd		=__K(0xF4000000u);	// (a segment books 64 KB in 136 bytes: room for 22 GB)
 
 const TLinAddr KPageInfoLinearBase		=__K(0xE0000000u);
 const TLinAddr KPageInfoLinearEnd		=__K(0xF0000000u);

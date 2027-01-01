@@ -18,7 +18,7 @@
 
 #if defined(__LP64__)
 // PHOREPOC x86-64: the local APIC's kernel mapping (KX64LapicLin, x64_root.h); low addresses are unmapped after boot
-#define	X86_LOCAL_APIC_BASE			0xFFFFFF80F2001000ull
+#define	X86_LOCAL_APIC_BASE			0xFFFFFF80F5001000ull
 #else
 #define	X86_LOCAL_APIC_BASE			0xFEE00000
 #endif

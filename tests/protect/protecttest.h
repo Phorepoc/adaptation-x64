@@ -18,6 +18,7 @@ enum TProtectControl
 	EProtectRegs,								// a1 = TProtectRegs*, a2 = processor
 	EProtectWriteKernel,						// writes a byte of the kernel's code with the value it has; KErrNone = it could
 	EProtectRunUser,							// a1 = an address in the program: the kernel jumps there; KErrNone = it ran
+	EProtectRunData,							// the kernel jumps into memory of its own heap; KErrNone = it ran
 	EProtectReadUser,							// a1 = an address in the program: the kernel reads it directly, not through its copy functions
 	EProtectSetCr0Wp,							// a1 = 0 or 1, every processor
 	EProtectSetCr4,								// a1 = the bits to set, a2 = the bits to clear, every processor

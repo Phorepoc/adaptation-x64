@@ -350,6 +350,10 @@ TPhysAddr Mmu::UncheckedLinearToPhysical(TLinAddr aLinAddr, TInt aOsAsid)
 	}
 
 
+// PHOREPOC: what stands in an entry of memory that holds no code: KPteNoExecute where the bootstrap has switched it on. As on ARM: a
+// program that makes code of its own puts it into a chunk of RChunk::CreateLocalCode().
+static TPte PteNoExecute = 0;
+
 void Mmu::Init1()
 	{
 	TRACEB(("Mmu::Init1"));
@@ -357,6 +361,9 @@ void Mmu::Init1()
 	TUint pge = TheSuperPage().iCpuId & EX86Feat_PGE;
 	PteGlobal = pge ? KPdePteGlobal : 0;
 	X86_UseGlobalPTEs = pge!=0;
+	TUint32 lo, hi;
+	__asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000080u));		// EFER
+	PteNoExecute = (lo & (1u<<11)) ? KPteNoExecute : 0;
 
 #ifdef __SMP__
 	ApTrampolinePage = KApTrampolinePageLin;
@@ -416,6 +423,8 @@ TPde Mmu::BlankSectionPde(TMemoryAttributes aAttributes, TUint aPteType)
 TPte Mmu::BlankPte(TMemoryAttributes aAttributes, TUint aPteType)
 	{
 	TPte pte = KPdePtePresent;
+	if(!(aPteType&EPteTypeExecutable))
+		pte |= PteNoExecute;
 	if(aPteType&EPteTypeUserAccess)
 		pte |= KPdePteUser;
 	if(aPteType&EPteTypeWritable)

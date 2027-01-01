@@ -31,11 +31,23 @@ static TUint8 Code[16] __attribute__((aligned(16))) = { 0xC3, 0xC3, 0xC3, 0xC3 }
 
 static TInt ReadThread(TAny* aAddr) { return *(volatile TUint8*)aAddr; }
 
-// True if a thread of this program that reads aAddr is ended for it
-static TBool ReadFaults(TLinAddr aAddr)
+static TInt RunThread(TAny* aAddr)
+	{
+	TUint8 stack[16];
+	if (!aAddr)
+		{
+		*(volatile TUint8*)stack = 0xC3;
+		aAddr = stack;
+		}
+	((void (*)())aAddr)();
+	return KErrNone;
+	}
+
+// True if a thread of this program that reads aAddr (or runs what stands there) is ended for it
+static TBool ReadFaults(TLinAddr aAddr, TThreadFunction aThread = ReadThread)
 	{
 	RThread t;
-	TInt r = t.Create(KNullDesC, ReadThread, 0x4000, NULL, (TAny*)aAddr);
+	TInt r = t.Create(KNullDesC, aThread, 0x4000, NULL, (TAny*)aAddr);
 	if (r != KErrNone)
 		return EFalse;
 	TRequestStatus s;
@@ -85,9 +97,23 @@ static void Protection()
 	Check(!ReadFaults(rom), "a program can read the ROM header", 0);
 	r = Dev.Control(EProtectReadUser, Code);
 	Check(r != KErrNone, "the kernel reads a program's memory with its copy functions only (SMAP)", r);
-	r = KErrNone;
-	__asm__ __volatile__("call %0" : : "r"(Code) : "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11");
-	RDebug::Printf("[ptest] a program can execute its data: yes (no check yet)");
+	r = Dev.Control(EProtectRunData);
+	Check(r != KErrNone, "the kernel does not execute its data", r);
+	Check(ReadFaults((TLinAddr)Code, RunThread), "a program cannot execute its static data", 0);
+	Check(ReadFaults(0, RunThread), "a program cannot execute its stack", 0);
+	TUint8* const heap = (TUint8*)User::Alloc(64);
+	if (heap)
+		heap[0] = 0xC3;
+	Check(heap && ReadFaults((TLinAddr)heap, RunThread), "a program cannot execute its heap", 0);
+	RChunk c;
+	r = c.CreateLocalCode(0x1000, 0x1000);
+	if (r == KErrNone)
+		{
+		c.Base()[0] = 0xC3;
+		User::IMB_Range(c.Base(), c.Base() + 1);
+		}
+	Check(r == KErrNone && !ReadFaults((TLinAddr)c.Base(), RunThread), "a program can execute a chunk made for code", r);
+	c.Close();
 	}
 
 // ---- times

@@ -31,7 +31,6 @@ extern char __code_base[], __utext_base[], __utext_end[], __data_load[], __data_
 extern void DoTotalInvalidateTLB();															// xe_mmu.cpp
 
 const TUint64 KCr0WriteProtect = 1u << 16, KCr4Umip = 1u << 11, KCr4Smep = 1u << 20, KCr4Smap = 1u << 21;
-const TUint64 KPteNoExecute = 1ull << 63;
 
 static inline TUint64 Cr0()				{ TUint64 v; __asm__ __volatile__("mov %0, cr0" : "=r"(v)); return v; }
 static inline TUint64 Cr4()				{ TUint64 v; __asm__ __volatile__("mov %0, cr4" : "=r"(v)); return v; }

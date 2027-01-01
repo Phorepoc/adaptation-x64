@@ -169,6 +169,7 @@ const TUint64 KPdePteAccessed=0x20;
 const TUint64 KPdePteDirty=0x40;
 const TUint64 KPdeLargePage=0x80;						// Pentium and above, not 486
 const TUint64 KPdePteGlobal=0x100;						// P6 and above, not 486 or Pentium
+const TUint64 KPteNoExecute=1ull<<63;					// only where EFER.NXE is set, a reserved bit otherwise
 
 const TUint64 KPdePtePhysAddrMask=0x000FFFFFFFFFF000ull;
 const TUint64 KPdeLargePagePhysAddrMask=0x000FFFFFFFE00000ull;	// PHOREPOC x64: large page = 2 MiB	// Pentium and above, not 486

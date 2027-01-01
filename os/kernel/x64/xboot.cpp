@@ -120,9 +120,27 @@ const TEntry KPermPde		= KPdePtePresent|KPdePteWrite|KPdePteUser;			// enforce a
 // They must equal what the kernel itself would compose (flexible/mmu/x86/xmmu.cpp Mmu::BlankPte):
 // when a kernel memory object later CLAIMS boot mappings (DCoarseMemory::ClaimInitialPages) a debug
 // kernel asserts the entries match. Everything mapped at boot is GLOBAL; every amd64 CPU has PGE.
-const TEntry KPermKernel	= KPdePtePresent|KPdePteWrite|KPdePteGlobal;
+// Memory of the kernel and devices is not to be executed: EnableNoExecute() adds KPteNoExecute where the processor knows it.
+static TEntry KPermKernel	= KPdePtePresent|KPdePteWrite|KPdePteGlobal;
 const TEntry KPermRom		= KPdePtePresent|KPdePteUser|KPdePteGlobal;			// read-only, user-visible
-const TEntry KPermHw		= KPdePtePresent|KPdePteWrite|KPdePteUncached|KPdePteGlobal;
+static TEntry KPermHw		= KPdePtePresent|KPdePteWrite|KPdePteUncached|KPdePteGlobal;
+
+static void EnableNoExecute()
+	{
+	TUint32 a = 0x80000000u, b, c, d;
+	__asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+	if (a < 0x80000001u)
+		return;
+	a = 0x80000001u;
+	__asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "=c"(c), "=d"(d));
+	if (!(d & (1u << 20)))
+		return;
+	TUint32 lo, hi;
+	__asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0xC0000080u));		// EFER; the other processors take it from this one (xk_smp.cpp)
+	__asm__ __volatile__("wrmsr" : : "a"(lo | (1u << 11)), "d"(hi), "c"(0xC0000080u));
+	KPermKernel |= KPteNoExecute;
+	KPermHw |= KPteNoExecute;
+	}
 
 static TEntry*	KernPd;			// PHOREPOC x64 LP64: ASID 0 PD (the first KPageDirectorySize of the PD region), identity pointer
 static TEntry*	KernKPd;		// PHOREPOC x64 LP64: the kernel PD = PageDirectory(KNumOsAsids). Only these two are mapped, as in
@@ -557,6 +575,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 		}
 
 	// ---- InitMemMapSystem: page directory, PT0 self-mapping the page-table window, PD mapped.
+	EnableNoExecute();
 	KernPd = (TEntry*)(TLinAddr)AllocPages(KPageDirectorySize>>KPageShift);			// PHOREPOC x64 LP64: ASID 0 PD
 	KernKPd = (TEntry*)(TLinAddr)AllocPages(KPageDirectorySize>>KPageShift);			// PHOREPOC x64 LP64: the kernel PD
 	Pt0 = (TEntry*)(TLinAddr)AllocPages(1);

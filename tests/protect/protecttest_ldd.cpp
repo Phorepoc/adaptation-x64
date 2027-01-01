@@ -86,6 +86,16 @@ TInt DProtectChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	case EProtectRunUser:
 		XTRAP(r, XT_DEFAULT, (*(void (*)())a1)());
 		return r;
+	case EProtectRunData:
+		{
+		TUint8* const p = (TUint8*)Kern::Alloc(64);
+		if (!p)
+			return KErrNone;
+		p[0] = 0xC3;									// "ret"
+		XTRAP(r, XT_DEFAULT, (*(void (*)())p)());
+		Kern::Free(p);
+		return r;
+		}
 	case EProtectReadUser:
 		XTRAP(r, XT_DEFAULT, { const TUint8 v = *(volatile TUint8*)a1; (void)v; });
 		return r;

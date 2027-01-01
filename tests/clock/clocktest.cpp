@@ -12,6 +12,9 @@
 #ifndef CLOCK_RESTART
 #define CLOCK_RESTART 1
 #endif
+#ifndef CLOCK_ONLY_STEPS
+#define CLOCK_ONLY_STEPS 0					// 1 = nothing but the clock's steps, at the start and every 20 s, for other measurements beside it
+#endif
 #ifndef CLOCK_END_US
 #define CLOCK_END_US 1500000				// from the last line to the restart
 #endif
@@ -216,6 +219,7 @@ TInt E32Main()
 	const TUint pm = (a.iPm - first.iPm) & a.iPmMask;
 	const TInt perMs = pm ? (TInt)((a.iTsc - first.iTsc) * 3580 / pm) : 1608000;
 	for (TInt i = 0; i < 4; ++i) Steps(i, perMs);
+	if (CLOCK_ONLY_STEPS) for (;;) { User::After(20000000); Steps(0, perMs); }
 	WakeUps(perMs);
 	const TClockSample begin = Now(ETrue);
 	a = begin;

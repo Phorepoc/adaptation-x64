@@ -126,7 +126,8 @@ for f in xk_entry xk_serial xk_irq xk_smp xk_interrupt; do cc "$OBJ/b" "" "$BRD/
 cc "$OBJ/b" "-DDbgMemDump=DbgMemDump_ncirq" "$EKA/nkernsmp/x86/ncirq.cpp"
 cc "$OBJ/b" "-fno-access-control" "$BRD/xk_threaddump.cpp"
 cc "$OBJ/b" "-DKernelModuleEntry=X64ExstartEntry -DInitExtension=X64ExstartInit" "$EKA/kernel/exstart.cpp"
-MED="-I $EKA/drivers/locmedia -I $EKA/drivers/locmedia/traces -I $EKA/include/drivers"
+# __DEMAND_PAGING__ (DEFS) is for the kernel itself: with it the media drivers would be built for paging from a disk, which no image does (and locmedia.cpp cuts an address)
+MED="-U__DEMAND_PAGING__ -I $EKA/drivers/locmedia -I $EKA/drivers/locmedia/traces -I $EKA/include/drivers"
 if [ "$TL" != 1 ]; then
 cc "$OBJ/b" "$MED -DInitExtension=InitExtension_locmedia -DKernelModuleEntry=KernelModuleEntry_locmedia -DCreateLogicalDevice=CreateLogicalDevice_locmedia" "$EKA/drivers/locmedia/locmedia.cpp"
 cc "$OBJ/b" "$MED" "$EKA/drivers/locmedia/dmasupport.cpp"

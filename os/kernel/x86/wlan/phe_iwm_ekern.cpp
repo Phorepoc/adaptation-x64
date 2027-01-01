@@ -6,6 +6,7 @@
 // without a chip, nothing runs.
 // Above it is the system's own WLAN stack: "wlan", the 2010 logical device (the UMAC, built into the kernel like the other built-in drivers), over
 // "wlan.phys" (a64wlanpdd.cpp). XK_IWM_SCAN=1 (a test build) has neither: it scans all channels and counts what it hears, without the names of the networks.
+// XK_WLAN_PRETEND (another one) has no chip: a pretended one, with a base station, stands in for it (tests/iwm/ekern).
 #include <kernel/kern_priv.h>
 #include <kernel/kernel.h>
 #include <kernel/kpower.h>
@@ -15,6 +16,9 @@
 #include "xk_interrupt.h"
 #include "phe_iwm.h"
 #include "a64wlan_api.h"
+#ifdef XK_WLAN_PRETEND
+#include "../../../../tests/iwm/ekern/pretend.h"
+#endif
 
 #ifndef XK_IWM_SCAN
 #define XK_IWM_SCAN 0
@@ -64,6 +68,11 @@ static void Isr(TAny*)
 
 extern "C" void phe_iwm_wait_us(unsigned int aUs)
 	{
+#ifdef XK_WLAN_PRETEND
+	if (PretendWork(phe_iwm_time_us()))
+		return;
+	aUs = Min(aUs, 1000u);
+#endif
 	if (gIrq)
 		{
 		gIrq = EFalse;
@@ -86,7 +95,12 @@ static void TickFn(TAny*)
 static void ServiceDfcFn(TAny*)
 	{
 	gIrq = EFalse;
+#ifdef XK_WLAN_PRETEND
+	PretendWork(phe_iwm_time_us());
+	const TUint us = Min(phe_iwm_service(), 2000u);			// nothing else wakes it
+#else
 	const TUint us = phe_iwm_service();
+#endif
 	gTick->Cancel();
 	gTick->OneShot(Max(1, NKern::TimerTicks((us + 999) / 1000)));
 	}
@@ -164,11 +178,17 @@ extern "C" void phe_iwm_delay_us(unsigned int aUs)
 
 extern "C" uint32_t phe_iwm_pci_read(int aReg)
 	{
+#ifdef XK_WLAN_PRETEND
+	return aReg == 4 ? 0x00100006 : aReg == 0x34 ? 0x40 : aReg == 0x40 ? 0x10 : 0;
+#endif
 	return XkPciRead(gLoc.iBus, gLoc.iDev, gLoc.iFn, aReg);
 	}
 
 extern "C" void phe_iwm_pci_write(int aReg, uint32_t aVal)
 	{
+#ifdef XK_WLAN_PRETEND
+	return;
+#endif
 	if (aReg == 4)
 		XkPciWrite16(gLoc.iBus, gLoc.iDev, gLoc.iFn, 4, (TUint16)(aVal | 0x400));	// the command half only (the other clears flags); INTx stays off
 	else
@@ -212,6 +232,9 @@ extern "C" int phe_iwm_dma_region(size_t aSize, void** aVa, uint64_t* aPa)
 	*aVa = (TAny*)ch->LinearAddress();
 	*aPa = phys;
 	memclr(*aVa, aSize);
+#ifdef XK_WLAN_PRETEND
+	chip_memory(*aVa, *aPa, aSize);
+#endif
 	return 0;
 	}
 
@@ -253,6 +276,9 @@ static const TRomEntry* FindIn(const TRomDir* aDir, const char* aName)
 
 extern "C" const void* phe_iwm_firmware(const char* aName, size_t* aSize)
 	{
+#ifdef XK_WLAN_PRETEND
+	return chip_file(aSize);
+#endif
 	const char* const path[] = { "resource", "wlan", aName };
 	const TRomRootDirectoryList* roots = (const TRomRootDirectoryList*)Epoc::RomHeader().iRomRootDirectoryList;
 	if (!roots || roots->iNumRootDirs < 1)
@@ -403,6 +429,12 @@ static void StartDfcFn(TAny*)
 
 static TInt Start()
 	{
+#ifdef XK_WLAN_PRETEND
+	gId = KPretendId;
+	gRegs = PretendRegs();
+	gRegsSize = 0x2000;
+	TInt r;
+#else
 	// a network controller of another kind than Ethernet (class 0280) made by Intel; phe_iwm_attach() knows which
 	if (!XkPciFind(0, 0x0280, gLoc))
 		return KErrNotFound;
@@ -430,6 +462,7 @@ static TInt Start()
 	if (r != KErrNone)
 		return r;
 	gRegs = ch->LinearAddress();
+#endif
 	_LIT(KName, "Wlan");
 	r = Kern::DynamicDfcQCreate(gQ, 24, KName);
 	if (r != KErrNone)
@@ -441,11 +474,13 @@ static TInt Start()
 	gTick = new NTimer(&TickFn, NULL);
 	if (!gWakeIdfc || !gServiceDfc || !gStartDfc || !gWaitTimer || !gTick)
 		return KErrNoMemory;
+#ifndef XK_WLAN_PRETEND
 	const TInt msi = X64MsiBind(b, d, f, &Isr, NULL);
 	Kern::Printf("[wlan] %04x:%04x at %02x:%02x.%d, registers at %lx (%x bytes), %s (%d)", gId & 0xFFFF, gId >> 16, b, d, f, (TUint64)base, gRegsSize,
 		msi == KErrNone ? "interrupts as messages" : "polled", msi);
 	X64OnCrash(&CrashStop);
 	XkPciBusOffOnCrash(b, d, f);
+#endif
 #if !XK_IWM_SCAN
 	// Built in: the engine loads them by name, finds them there, and frees them when it is idle. The reference of their own keeps them
 	DLogicalDevice* ld = CreateLogicalDevice_wlanldd();

@@ -22,6 +22,9 @@ extern uint32_t chip_regs[0x2000 / 4];
 extern const uint8_t chip_mac[6];
 int chip_firmware(const char *file);			/* NULL = a small one made here; 0 = there is one to use */
 void chip_power(void);					/* the registers as they are before the driver comes */
+void chip_work(void);					/* the chip looks at what it has been told and does it */
+void chip_memory(void *va, uint64_t pa, size_t n);	/* in the kernel: the region it may reach */
+const void *chip_file(size_t *size);			/* in the kernel: the firmware made by chip_firmware() */
 
 /* what it is told to do */
 struct chip_orders {

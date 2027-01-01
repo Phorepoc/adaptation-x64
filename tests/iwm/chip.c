@@ -5,9 +5,13 @@
  * build machine. The registers are plain memory; whenever the driver waits, work() looks at what the driver has asked for and does it: it takes the
  * pieces of the firmware by DMA and compares them with the file, says "alive", answers the commands out of the command ring, sends the frames of the
  * other rings through chip_sends() and reports on them. Every address the driver gives the chip must lie in the DMA region. */
+#ifdef CHIP_IN_KERNEL
+#include "ekern/chipk.h"
+#else
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#endif
 #include "chip.h"
 #define __packed __attribute__((__packed__))
 #define nitems(a) (sizeof(a) / sizeof((a)[0]))
@@ -22,7 +26,7 @@ struct ieee80211_frame { uint8_t b[24]; };
 
 uint32_t chip_regs[0x2000 / 4];
 #define R(o) chip_regs[(o) / 4]
-static const uint64_t KPa = 0x123456000ull;		/* above 4 GB: the high bits must arrive too */
+static uint64_t KPa = 0x123456000ull;			/* above 4 GB: the high bits must arrive too. In the kernel the region's real place */
 static uint8_t *region;
 static size_t region_size;
 uint64_t now = 5000000;
@@ -78,6 +82,10 @@ chip_firmware(const char *file)
 	const uint32_t phy = 0x00330000 | 0x3, channels = 40;
 	struct iwm_tlv_ucode_header *h;
 	int i, k;
+
+#ifdef CHIP_IN_KERNEL
+	fw = calloc(1, 1 << 20);
+#else
 	FILE *f;
 
 	fw = calloc(1, 4 << 20);
@@ -88,6 +96,7 @@ chip_firmware(const char *file)
 		fclose(f);
 		return 0;
 	}
+#endif
 	h = (void *)fw;
 	h->magic = IWM_TLV_UCODE_MAGIC;
 	h->ver = 29u << 24;
@@ -275,7 +284,7 @@ piece(const uint8_t *p, size_t len)
 static void
 command(const struct iwm_cmd_header *h, const uint8_t *data, int len)
 {
-	union { uint8_t b[3000]; uint32_t status; struct iwm_nvm_access_resp nvm; struct iwm_time_event_resp te; } r;
+	static union { uint8_t b[3000]; uint32_t status; struct iwm_nvm_access_resp nvm; struct iwm_time_event_resp te; } r;
 	const int code = h->flags == 0 ? h->code : h->flags << 8 | h->code;
 	int n = 4, i;
 
@@ -480,8 +489,8 @@ rings(void)
 		}
 }
 
-static void
-work(void)
+void
+chip_work(void)
 {
 	const int ch = IWM_FH_SRVC_CHNL;
 	uint32_t v;
@@ -533,11 +542,27 @@ work(void)
 		rings();
 }
 
+#ifdef CHIP_IN_KERNEL
+void
+chip_memory(void *va, uint64_t pa, size_t n)
+{
+	region = va;
+	KPa = pa;
+	region_size = n;
+}
+
+const void *
+chip_file(size_t *size)
+{
+	*size = fw_size;
+	return fw;
+}
+#else
 /* --- the board */
 void phe_iwm_puts(const char *s) { fputs(s, stdout); }
 uint64_t phe_iwm_time_us(void) { return now; }
 void phe_iwm_delay_us(unsigned int us) { now += us; }
-void phe_iwm_wait_us(unsigned int us) { now += us / 4 + 1; work(); }
+void phe_iwm_wait_us(unsigned int us) { now += us / 4 + 1; chip_work(); }
 uint32_t phe_iwm_pci_read(int reg) { return reg == 4 ? 0x00100006 : reg == 0x34 ? 0x40 : reg == 0x40 ? 0x10 : 0; }
 void phe_iwm_pci_write(int reg, uint32_t v) {}
 void *phe_iwm_heap_alloc(size_t n) { chip_heap_blocks++; return calloc(1, n); }
@@ -564,3 +589,4 @@ phe_iwm_firmware(const char *name, size_t *size)
 	*size = fw_size;
 	return fw;
 }
+#endif

@@ -3,8 +3,12 @@
 
 /* crypt.c -- what a base station and a supplicant compute (SHA-1, PBKDF2, the key hierarchy, AES, key wrap, CCMP), written for the tests after the
  * standards and apart from the driver's code, and checked with the vectors those standards print. Slow, for tests only. */
+#ifdef CHIP_IN_KERNEL
+#include "ekern/chipk.h"
+#else
 #include <stdio.h>
 #include <string.h>
+#endif
 #include "chip.h"
 
 static uint32_t rol(uint32_t v, int n) { return v << n | v >> (32 - n); }
@@ -318,6 +322,7 @@ t_ccmp_open(const uint8_t key[16], const uint8_t *f, int hdr, int len, uint8_t *
 	return memcmp(mic, iv + 8 + n, 8) == 0 ? hdr + n : -1;
 }
 
+#ifndef CHIP_IN_KERNEL
 void
 t_hex(const char *h, uint8_t *o)
 {
@@ -379,3 +384,4 @@ t_selftest(void)
 	same(out, t_ccmp_sealed, "CCMP (IEEE 802.11)");
 	check(t_ccmp_open(k, out, 24, 60, out + 64, &pn) == 44 && pn == 0xb5039776e70cull && memcmp(out + 64, in, 44) == 0, "CCMP backwards");
 }
+#endif

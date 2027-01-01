@@ -13,6 +13,9 @@
 #ifndef PROTECT_DIE
 #define PROTECT_DIE 0						// after the checks: 1 = a kernel stack overflows, 2 = a non-maskable interrupt, 18 = a machine check
 #endif
+#ifndef PROTECT_CHECKS
+#define PROTECT_CHECKS 1					// 0 = the times only, no access that must fail
+#endif
 static TInt Passes, Fails;
 static RProtectTest Dev;
 
@@ -216,7 +219,7 @@ TInt E32Main()
 	if (r == KErrNone || r == KErrAlreadyExists)
 		r = Dev.Open();
 	RDebug::Printf("[ptest] driver: %d", r);
-	if (r == KErrNone)
+	if (r == KErrNone && PROTECT_CHECKS)
 		Protection();
 	if (PROTECT_DIE)
 		{

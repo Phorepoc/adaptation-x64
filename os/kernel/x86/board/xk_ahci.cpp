@@ -120,6 +120,22 @@ static TBool StartPort()
 	return ETrue;
 	}
 
+// A crash: the command the disk is at ends by itself, as half a write on the disk would be worse than a whole one. At most 300 ms
+TBool X64OnCrash(void (*aFn)());							// xe_nkern.cpp
+extern TUint32 X64_TscPerMs;								// xk_irq.cpp
+static void AhciCrash()
+	{
+	TUint32 l, h;
+	__asm__ __volatile__("rdtsc" : "=a"(l), "=d"(h));
+	const TUint64 end = ((TUint64)h << 32 | l) + (TUint64)300 * (X64_TscPerMs ? X64_TscPerMs : 1000000);
+	while (AhciPort && (Rd(KPxCi) & 1) && !(Rd(KPxIs) & KIsTfes))
+		{
+		__asm__ __volatile__("pause; rdtsc" : "=a"(l), "=d"(h));
+		if (((TUint64)h << 32 | l) >= end)
+			break;
+		}
+	}
+
 // Probe once: the disk's capacity in sectors (0 = no AHCI disk). Clamped to 32 bits (xk_ata.cpp's unit size).
 TUint32 XkAhciProbe()
 	{
@@ -133,6 +149,8 @@ TUint32 XkAhciProbe()
 		return 0;
 	const TUint32 bar5 = XkPciRead(loc.iBus, loc.iDev, loc.iFn, 0x24) & ~0xFu;
 	XkPciWrite(loc.iBus, loc.iDev, loc.iFn, 0x04, XkPciRead(loc.iBus, loc.iDev, loc.iFn, 0x04) | 0x6);	// memory + bus master
+	X64OnCrash(&AhciCrash);
+	XkPciBusOffOnCrash(loc.iBus, loc.iDev, loc.iFn);
 	DPlatChunkHw* mmio;
 	if (!bar5 || DPlatChunkHw::New(mmio, bar5, 0x2000, EMapAttrSupRw | EMapAttrFullyBlocking) != KErrNone)
 		return 0;

@@ -226,6 +226,7 @@ struct SX64TrapFrame
 	TUint64 iVector, iError, iRip, iCs, iRflags, iRsp, iSs;
 	};
 
+void X64CrashDevices();										// xe_nkern.cpp
 extern "C" void X64_EarlyTrap(SX64TrapFrame* aFrame)
 	{
 	TUint64 cr2;
@@ -266,6 +267,8 @@ extern "C" void X64_EarlyTrap(SX64TrapFrame* aFrame)
 				{ Put(" "); PutHex64(*s); }
 			} while (((TLinAddr)++s & 0xFFF) != 0);
 	Put("\n");
+	X64CrashDevices();
+	Put("  [ekern] devices stopped\n");
 	for (;;) { __asm__ __volatile__("cli; hlt"); }
 	}
 

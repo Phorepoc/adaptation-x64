@@ -325,12 +325,7 @@ extern "C" void phe_iwm_scan_done(void)
 // --- the end, when the kernel has crashed
 static void CrashStop()
 	{
-	phe_iwm_crash();
-	// bus master off, without the lock that another processor may hold: as nobody sets it again, this is the part that lasts
-	XkPortOutl(0xCF8, XkPciAddr(gLoc.iBus, gLoc.iDev, gLoc.iFn, 4));
-	const TUint32 v = XkPortInl(0xCFC);
-	XkPortOutl(0xCF8, XkPciAddr(gLoc.iBus, gLoc.iDev, gLoc.iFn, 4));
-	XkPortOutw(0xCFC, (TUint16)((v & ~4u) | 0x400u));
+	phe_iwm_crash();			// and then its bus goes off, which is the part that lasts
 	}
 
 // --- the start
@@ -414,6 +409,7 @@ static TInt Start()
 	Kern::Printf("[wlan] %04x:%04x at %02x:%02x.%d, registers at %lx (%x bytes), %s (%d)", gId & 0xFFFF, gId >> 16, b, d, f, (TUint64)base, gRegsSize,
 		msi == KErrNone ? "interrupts as messages" : "polled", msi);
 	X64OnCrash(&CrashStop);
+	XkPciBusOffOnCrash(b, d, f);
 #if !XK_IWM_SCAN
 	// Built in: the engine loads them by name, finds them there, and frees them when it is idle. The reference of their own keeps them
 	DLogicalDevice* ld = CreateLogicalDevice_wlanldd();

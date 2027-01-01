@@ -106,6 +106,7 @@ TInt TE1000::Init()
 		return KErrNotFound;
 	const TUint32 bar0 = XkPciRead(bus, dev, fn, 0x10) & ~0xFu;
 	XkPciWrite(bus, dev, fn, 0x04, XkPciRead(bus, dev, fn, 0x04) | 0x6);			// memory decode + bus master
+	XkPciBusOffOnCrash(bus, dev, fn);
 	DPlatChunkHw* mmio;
 	TInt r = DPlatChunkHw::New(mmio, bar0, 0x20000, EMapAttrSupRw | EMapAttrFullyBlocking);
 	if (r != KErrNone)

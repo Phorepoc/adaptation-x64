@@ -77,8 +77,32 @@ void X64SerialSync();										// xk_serial.cpp: what still waits for the port g
 // A device that masters the bus goes on writing into memory after a crash, into pages that are being reported or, after a warm restart, belong to another
 // system. Its driver names a function here that ends this: called with interrupts off on the crashing processor while others may still run, so it takes no
 // lock, waits only a bounded time and uses nothing but registers.
+// The list after it takes the bus away from the device itself, which every driver that turns the bus master on asks for.
 static void (*CrashStop[8])();
 static TInt CrashStops;
+static TUint32 CrashBusOff[16];								// PCI configuration addresses of the command registers
+static TInt CrashBusOffs;
+void X64BusOffOnCrash(TUint32 aCommandAddr)
+	{
+	const TInt i = __e32_atomic_add_ord32(&CrashBusOffs, 1);
+	if (i < (TInt)(sizeof(CrashBusOff) / sizeof(CrashBusOff[0])))
+		CrashBusOff[i] = aCommandAddr;
+	}
+static void BusOff(TUint32 aCommandAddr)
+	{
+	// Another processor may be between the two halves of an access of its own: what was written is read again. Two bytes, as the upper half of
+	// the register clears flags. Bit 2 = bus master, bit 10 = no interrupt
+	for (TInt i = 0; i < 4; ++i)
+		{
+		TUint32 v;
+		__asm__ __volatile__("out dx, eax" : : "d"((TUint16)0xCF8), "a"(aCommandAddr));
+		__asm__ __volatile__("in eax, dx" : "=a"(v) : "d"((TUint16)0xCFC));
+		if (v == 0xFFFFFFFFu || !(v & 4))
+			return;
+		__asm__ __volatile__("out dx, eax" : : "d"((TUint16)0xCF8), "a"(aCommandAddr));
+		__asm__ __volatile__("out dx, ax" : : "d"((TUint16)0xCFC), "a"((TUint16)((v & ~4u) | 0x400u)));
+		}
+	}
 TBool X64OnCrash(void (*aFn)())
 	{
 	const TInt i = __e32_atomic_add_ord32(&CrashStops, 1);
@@ -88,17 +112,26 @@ TBool X64OnCrash(void (*aFn)())
 	return ETrue;
 	}
 
-void NKern::NotifyCrash(const TAny* /*a0*/, TInt /*a1*/)
+// Called with interrupts off from both ends: NotifyCrash below and X64_EarlyTrap (xk_entry.cpp: faults in an interrupt, with the kernel locked ...)
+void X64CrashDevices()
 	{
-	// Kern::Fault has already printed the category + reason. (Calling NKFault here would
-	// recurse: the kernel's NKFault ends in Kern::Fault -> NotifyCrash.)
-	NKern::DisableAllInterrupts();
 	for (TInt i = 0; i < (TInt)(sizeof(CrashStop) / sizeof(CrashStop[0])); ++i)
 		if (void (*fn)() = CrashStop[i])
 			{
 			CrashStop[i] = NULL;		// once, also when it crashes itself
 			fn();
 			}
+	for (TInt i = 0; i < (TInt)(sizeof(CrashBusOff) / sizeof(CrashBusOff[0])); ++i)
+		if (CrashBusOff[i])
+			BusOff(CrashBusOff[i]);
+	}
+
+void NKern::NotifyCrash(const TAny* /*a0*/, TInt /*a1*/)
+	{
+	// Kern::Fault has already printed the category + reason. (Calling NKFault here would
+	// recurse: the kernel's NKFault ends in Kern::Fault -> NotifyCrash.)
+	NKern::DisableAllInterrupts();
+	X64CrashDevices();
 	X64SerialSync();
 	// who and where -- the current thread and every kernel-text address on its stack
 	// (return addresses, plus some stale ones), for `addr2line -e ekern.elf32` / nm. Bounded.

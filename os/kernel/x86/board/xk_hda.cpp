@@ -905,6 +905,7 @@ TInt THda::Init()
 		return KErrNotSupported;						// an I/O BAR, or a BAR above 4 GB (TPhysAddr is 32 bit here)
 	iNoCorbAck = (iPciId & 0xFFFF) == 0x15AD;
 	XkPciWrite(b, d, f, 0x04, (XkPciRead(b, d, f, 0x04) | 0x6) & ~(1u << 10));	// memory decode + bus master + INTx enabled
+	XkPciBusOffOnCrash(b, d, f);
 	if ((iPciId & 0xFFFF) == 0x8086)					// Intel: traffic class 0 for all streams (TCSEL, config 0x44 low bits)
 		XkPciWrite(b, d, f, 0x44, XkPciRead(b, d, f, 0x44) & ~7u);
 	DPlatChunkHw* mmio = NULL;

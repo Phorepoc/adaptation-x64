@@ -32,6 +32,10 @@ static inline void XkPciWrite16(TInt aBus, TInt aDev, TInt aFn, TInt aReg, TUint
 
 struct SPciLoc { TInt iBus, iDev, iFn; };
 
+// For every driver that turns a function's bus master on: a crash of the kernel turns it off (xe_nkern.cpp)
+void X64BusOffOnCrash(TUint32 aCommandAddr);
+static inline void XkPciBusOffOnCrash(TInt aBus, TInt aDev, TInt aFn) { X64BusOffOnCrash(XkPciAddr(aBus, aDev, aFn, 0x04)); }
+
 // A function is a PCI-PCI bridge when its header type (config dword 3, bits 22..16) is 1 and its class is 0x0604; its
 // secondary bus number is config dword 6, bits 15..8 (the firmware numbers the buses). VMware puts devices behind PCIe
 // root ports (pciBridge4..7: the xHCI controller, NVMe, vmxnet3, e1000e), so a scan of bus 0 alone misses them.

@@ -125,6 +125,7 @@ TInt TAc97::Init()
 	iNam = (TUint16)(XkPciRead(iLoc.iBus, iLoc.iDev, iLoc.iFn, 0x10) & ~3u);
 	iNabm = (TUint16)(XkPciRead(iLoc.iBus, iLoc.iDev, iLoc.iFn, 0x14) & ~3u);
 	XkPciWrite(iLoc.iBus, iLoc.iDev, iLoc.iFn, 0x04, XkPciRead(iLoc.iBus, iLoc.iDev, iLoc.iFn, 0x04) | 0x5);		// I/O decode + bus master
+	XkPciBusOffOnCrash(iLoc.iBus, iLoc.iDev, iLoc.iFn);
 	// cold reset off (GLOB_CNT bit 1), then the codec's "primary ready" (GLOB_STA bit 8)
 	Outl(iNabm + KGlobCnt, 0x2);
 	TInt i;

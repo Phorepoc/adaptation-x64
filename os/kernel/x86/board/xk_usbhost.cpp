@@ -92,6 +92,7 @@ extern "C" int phe_usb_board_init(void)
 			continue;
 			}
 		XkPciWrite16(b, d, f, 0x04, (TUint16)(cmd | 0x6u | 0x400u));	// memory decode + bus master, INTx off
+		XkPciBusOffOnCrash(b, d, f);
 		DPlatChunkHw* ch = NULL;
 		TInt r = DPlatChunkHw::New(ch, base, size, EMapAttrSupRw | EMapAttrFullyBlocking);
 		if (r != KErrNone)

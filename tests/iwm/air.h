@@ -63,6 +63,7 @@ static void derive(const TUint8* pmk, const TUint8* a, const TUint8* s, const TU
 static struct TAir
 	{
 	TBool on, beacons, answers;
+	TBool sulks;							// no answer any more once it has refused a password
 	int auth_status, assoc_status;
 	TUint8 pmk[32], gtk[16], anonce[32], ptk[48];
 	TBool have_ptk, open;					// open = the handshake is done: data passes
@@ -189,7 +190,7 @@ static int air_hears(const uint8_t* f, int len, int encrypted)
 		{
 		++ap.auths;
 		check(len == 30 && f[24] == 0 && f[26] == 1, "an authentication request");
-		if (!ap.answers)
+		if (!ap.answers || (ap.sulks && ap.bad_mic))
 			return 1;
 		const int h = ap_head(b, 0xb0, 0, chip_mac);
 		const TUint8 body[6] = { 0, 0, 2, 0, (TUint8)ap.auth_status, 0 };

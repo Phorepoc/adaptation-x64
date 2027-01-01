@@ -169,6 +169,10 @@ TLinAddr PretendRegs()
 	for (int i = 0; i < 16; ++i)
 		ap.gtk[i] = 0x30 + i;
 	ap.on = ap.beacons = ap.answers = ETrue;
+#ifdef XK_WLAN_AP_SULKS
+	// With a wrong password the engine has to end with status 30 (-30178, "Check security key"), not with 3 (-30180, "network not found")
+	ap.sulks = ETrue;
+#endif
 	shim_log("[pretend] a pretended chip and base station, network \"%s\", channel %d\n", KSsid, KChannel);
 	return (TLinAddr)chip_regs;
 	}

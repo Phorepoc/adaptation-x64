@@ -18,7 +18,8 @@
 # Settings: SCREEN=WxH (default 360x640), SCALE=n (default 2), TRACE=<hex>, CPUS is the VM's.
 # USB_HOST=1: USB keyboards, mice, gamepads and RTL8152/8153 network adapters (needs the pheusb repository, PHEUSB = its checkout).
 # WLAN=1: an Intel WiFi chip of the 7000 and 8000 families (os/kernel/x86/wlan), with the firmware file in the ROM; WLAN=scan also scans once, a test.
-# WLAN=pretend: no chip, a pretended one with a base station of its own (tests/iwm/ekern), for a virtual machine.
+# WLAN=pretend: no chip, a pretended one with a base station of its own (tests/iwm/ekern), for a virtual machine. WLAN_AP=sulks: that base
+#   station answers nothing any more once it has refused a password; the reason the user sees has to be the password all the same.
 # CRASH_RESTART=N (with TIER): N seconds after the report of a kernel crash the machine restarts; 0 or unset = it stops there.
 # TIER=kernel|files|network: a headless kernel -- no display, input, sound, camera or graphics driver -- for the ROM of
 # that tier: kernel = serial port, clock, power; files = + the local media stack (ATA, AHCI, the RAM drive); network = +
@@ -83,6 +84,7 @@ DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D_
 [ "${WLAN:-0}" = 0 ] || DEFS="$DEFS -DXK_WLAN=1"
 [ "${WLAN:-0}" != scan ] || DEFS="$DEFS -DXK_IWM_SCAN=1"
 [ "${WLAN:-0}" != pretend ] || DEFS="$DEFS -DXK_WLAN_PRETEND=1"
+[ "${WLAN_AP:-}" != sulks ] || DEFS="$DEFS -DXK_WLAN_AP_SULKS=1"
 [ -z "${SMAP_AUDIT:-}" ] || DEFS="$DEFS -DXK_SMAP_AUDIT"
 [ -z "${KPROTECT:-}" ] || DEFS="$DEFS -DXK_PROTECT=$KPROTECT"
 [ -z "${KSPEED:-}" ] || DEFS="$DEFS -DXK_SPEED=$KSPEED"

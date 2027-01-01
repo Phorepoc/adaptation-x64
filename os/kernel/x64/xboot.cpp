@@ -54,6 +54,7 @@ TAny* X64CreatePdd_camerasc();
 TAny* X64CreateLdd_sgdevice();									// xk_sgresource.cpp (Graphics Resource)
 TAny* X64CreateLdd_pipe();										// xk_pipe.cpp (pipe driver)
 extern char __utext_base[], __utext_end[], __uimage_base[];
+extern const TLinAddr EkernExportDir[], EkernExportDirEnd[];	// high half (recipes/kernel.sh): what the kernel exports to driver files
 void kmain(TUint32 aMultibootInfo);
 }
 TInt X64ExstartShim(TInt aReason);								// xk_entry.cpp -> baseline kernel/exstart.cpp
@@ -669,7 +670,9 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	k.iHeapSizeMin = heap;  k.iHeapSizeMax = heapMax;  k.iStackSize = KInitStackSize;
 	k.iFlags = KRomImageFlagPrimary;
 	k.iPriority = EPrioritySupervisor;
-	k.iS.iCaps[0] = 0xFFFFFFFFu;  k.iS.iCaps[1] = 0xFFFFFFFFu;
+	k.iExportDir = romPhys + (SYMVAL(EkernExportDir) - romLin);		// for the loader (a driver file imports the kernel by ordinal): p64rom.inc copies it from here
+	k.iExportDirCount = (TInt)((SYMVAL(EkernExportDirEnd) - SYMVAL(EkernExportDir)) / sizeof(TLinAddr));
+	k.iS.iCaps[0] = KP64RomAllCaps;  k.iS.iCaps[1] = 0;			// every defined one: a driver file must have at least these (the loader)
 	k.iHardwareVariant = 0x01000000u;							// top byte <= 3: compatible with anything
 	rec.iPrimaryEntry.iSize = romSize;
 	rec.iPrimaryEntry.iAddressLin = REC_LIN(iPrimary);

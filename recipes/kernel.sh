@@ -22,6 +22,8 @@
 # that tier: kernel = serial port, clock, power; files = + the local media stack (ATA, AHCI, the RAM drive); network = +
 # the Ethernet drivers. KHEAP_MIN / KHEAP_MAX (bytes) = the kernel heap at boot and its reserved size, ROM_SLACK (bytes) =
 # the ROM bank beyond twice the files, BUILD_ID = the text the monitor's "ver" shows. Unset = the full kernel.
+# EXPORTS_ONLY=1: stops after the kernel's export list ($KOUT/ekern.lp64.def, driver.env), which recipes/driver.sh builds drivers
+# that are files against; no ROM file list is needed for it.
 set -eu
 PDK="${PHOREPOC_PDK:?run it with phe image recipe kernel -b <board>}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
@@ -40,7 +42,7 @@ case "$TIER" in "") ;; kernel) TL=1 ;; files) TL=2 ;; network) TL=3 ;; *) echo "
 for d in "$KHS/kernel/eka" "$LPE/include" "$KLP/os/kernel/eka" "$KLP/os/kernel/lp64"; do
   [ -d "$d" ] || { echo "kernel.sh: missing $d" >&2; exit 1; }
 done
-[ -f "$ROMF" ] || { echo "kernel.sh: no 64-bit ROM file list at $ROMF (pdk tools/p64rom.py)" >&2; exit 1; }
+[ -f "$ROMF" ] || [ "${EXPORTS_ONLY:-0}" = 1 ] || { echo "kernel.sh: no 64-bit ROM file list at $ROMF (pdk tools/p64rom.py)" >&2; exit 1; }
 X86="$HERE/os/kernel/x86"; BRD="$X86/board"; PORT="$X86/port"; X64="$HERE/os/kernel/x64"; LPK="$KLP/os/kernel/lp64"
 mkdir -p "$KOUT"; t0=$(date +%s)
 
@@ -119,7 +121,7 @@ echo "[board] bootstrap, ROM builder, drivers"
 gcc -m64 -fno-pic -c "$X86/boot.S" -o "$OBJ/b/boot.o"
 gcc -m64 -fno-pic -c "$BRD/xk_vectors.S" -o "$OBJ/b/xk_vectors.o"
 gcc -m64 -fno-pic -c "$BRD/xk_aptramp.S" -o "$OBJ/b/xk_aptramp.o"
-gcc -m64 -fno-pic -DUIMAGE_SECTION_ROMFILES -DUIMAGE_BIN="\"$ROMF\"" -c "$BRD/xk_uimage.S" -o "$OBJ/b/xk_uimage.o"
+[ "${EXPORTS_ONLY:-0}" = 1 ] || gcc -m64 -fno-pic -DUIMAGE_SECTION_ROMFILES -DUIMAGE_BIN="\"$ROMF\"" -c "$BRD/xk_uimage.S" -o "$OBJ/b/xk_uimage.o"
 cc "$OBJ/b" "" "$LPK/p64loader.cpp"
 cc "$OBJ/b" "" "$X64/xboot.cpp"
 for f in xk_entry xk_serial xk_irq xk_smp xk_interrupt; do cc "$OBJ/b" "" "$BRD/$f.cpp"; done
@@ -225,6 +227,24 @@ fi
 fi
 [ "$fails" = 0 ] || { echo "kernel.sh: $fails board files failed (logs in $OBJ/b)"; exit 1; }
 echo "compiled in $(( $(date +%s) - t0 )) s"
+
+# what ekern.exe exports to the drivers that are files (.ldd, .pdd): the frozen ordinals of the 2010 kernel, then this
+# architecture's additions (append-only, the reasons in the file) -> ekern.lp64.def for the drivers' build (recipes/driver.sh) and
+# the export directory the loader reads (xboot.cpp, the primary image's header)
+grep -v '^#\|^[[:space:]]*$' "$X64/ekern_additions.txt" > "$KOUT/ekern.add"
+EXPDEFINED="$KOUT/ekern.defined"
+nm --defined-only -g "$OBJ"/k/*.o "$OBJ"/b/*.o | awk 'NF == 3 {print $3}' | sort -u > "$KOUT/ekern.syms"
+{ sed 's/^[[:space:]]*\([^[:space:]]*\).*/\1/' "$EKA/eabi/ekernsmp.def"; } | tr -d '\r' | sort -u | comm -12 - "$KOUT/ekern.syms" > "$EXPDEFINED"
+sort -u "$KOUT/ekern.add" | comm -23 - "$KOUT/ekern.syms" > "$KOUT/ekern.missing"
+[ ! -s "$KOUT/ekern.missing" ] || { echo "kernel.sh: the kernel does not define these names of ekern_additions.txt:" $(cat "$KOUT/ekern.missing"); exit 1; }
+cat "$KOUT/ekern.add" >> "$EXPDEFINED"
+python3 "$PDK/tools/emitter/lp64_def.py" "$EKA/eabi/ekernsmp.def" "$EXPDEFINED" "$KOUT/ekern.lp64.def" "$KOUT/ekern.add"
+{ printf '\t.section .rodata\n\t.balign 8\n\t.global EkernExportDir, EkernExportDirEnd\nEkernExportDir:\n'
+  sed 's/^-$/0/; s/^/\t.quad /' "$KOUT/ekern.lp64.def"
+  printf 'EkernExportDirEnd:\n\t.section .note.GNU-stack,"",@progbits\n'; } > "$KOUT/ekern_exports.S"
+gcc -m64 -c "$KOUT/ekern_exports.S" -o "$OBJ/b/ekern_exports.o"
+declare -p CXX DEFS INCS PRE MED > "$KOUT/driver.env"
+[ "${EXPORTS_ONLY:-0}" = 0 ] || { echo "the kernel's export list ok: $(wc -l < "$KOUT/ekern.lp64.def") ordinals ($(( $(date +%s) - t0 )) s)"; exit 0; }
 
 echo "[link] ekern.elf + GRUB ISO"
 # the area for the placed files: a sixteenth more than the packed ones + 16 MB (they take as much as the list itself; an image that outgrows the

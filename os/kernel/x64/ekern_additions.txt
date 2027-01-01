@@ -1,0 +1,19 @@
+# Copyright The Phorepoc Authors
+# SPDX-License-Identifier: EPL-2.0
+# ekern_additions.txt -- what the x86-64 kernel exports after the 1194 ordinals of the 2010 kernel (eabi/ekernsmp.def), for
+# drivers that are files. One symbol per line, ordinal = its place; APPEND ONLY: a driver holds the ordinals.
+# 1. Functions the 2010 kernel exports, under their LP64 names (TUint32 is unsigned int here, TPhysAddr 64-bit, size_t 64-bit)
+_ZN4Kern11ChunkCreateERK16TChunkCreateInfoRP6DChunkRmRj
+_ZN4Kern20ChunkPhysicalAddressEP6DChunkiiRmRjRyPy
+_ZN5DBasenwEm
+_Znwm
+_ZN5NKern5SleepEj
+_ZN5NKern14TimesliceTicksEj
+_ZN5NKern20ThreadSetCpuAffinityEP7NThreadj
+# 2. This architecture. send_resched_ipi: a rescheduling interrupt for one CPU, also when no thread there wants it (a driver that
+#    needs another CPU's attention).
+send_resched_ipi
+# 3. Physical pinning, under its LP64 name (as 1): a driver works on memory of a program without a mapping of it in the kernel
+_ZN4Kern17PinPhysicalMemoryEP18TPhysicalPinObjectmjiRyPyRjS4_P7DThread
+# The free RAM, also above 2 GB (Kern::FreeRamInBytes is a TInt)
+Lp64FreeRamInBytes

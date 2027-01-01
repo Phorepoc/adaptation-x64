@@ -261,8 +261,16 @@ void TX64PowerButton::ReleaseDfc(TAny* aPtr)
 	b.iHeld = EFalse;
 	}
 
+TUint32 X64ProcessorSpeed();				// xk_speed.cpp
 void X64StartPower()
 	{
+	const TUint32 old = NKern::ThreadSetCpuAffinity(NKern::CurrentThread(), 0);	// (the others did it as they started)
+	const TUint32 steps = X64ProcessorSpeed();
+	NKern::ThreadSetCpuAffinity(NKern::CurrentThread(), old);
+	if (steps)
+		Kern::Printf("[power] the processor chooses its clock rate, steps %d to %d", steps & 0xFF, steps >> 8);
+	else
+		Kern::Printf("[power] the clock rate stays as the firmware left it");
 	DX64PowerController* c = new DX64PowerController;
 	DX64PowerHandler* h = new DX64PowerHandler;
 	if (!c || !h)

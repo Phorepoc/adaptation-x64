@@ -51,6 +51,7 @@ static void SendInitIpi(TUint32 aApicId, TUint32 aIcrLow)
 
 // First code an AP runs in the high half: on its initial thread's supervisor stack, interrupts
 // off, on its own PML4 (= the kernel's address space).
+TUint32 X64ProcessorSpeed();					// xk_speed.cpp
 extern "C" void X64_ApEntry(volatile SAPBootInfo* aInfo)
 	{
 	TInt cpu = X64_CpuOfApic[LapicRd(0x20)>>24];
@@ -61,6 +62,7 @@ extern "C" void X64_ApEntry(volatile SAPBootInfo* aInfo)
 	__asm__ __volatile__("mov rax, cr3; mov cr3, rax" : : : "rax");
 	X64_InstallDescriptorTables(cpu, (TLinAddr)aInfo->iInitStackBase + aInfo->iInitStackSize);
 	X64_EnableFpu();
+	X64ProcessorSpeed();
 	LapicWr(0xF0, 0x1FF);						// software-enable this local APIC (spurious = 0xFF)
 	LapicWr(0x80, 0);							// task priority 0: accept everything
 	ApAlive = 1;

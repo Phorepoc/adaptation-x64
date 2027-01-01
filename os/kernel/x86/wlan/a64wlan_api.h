@@ -2,8 +2,8 @@
  * SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later */
 
 /* a64wlan_api.h -- the C face of a WiFi chip core for the Symbian side (the WHA PDD "wlan.phys" under the real wlanldd: a64wlanpdd.cpp,
- * a64wlansec.cpp). Plain C types only: both languages include it. Two cores stand behind it: the PinePhone's RTL8703B (not in this repository;
- * the functions marked "phone" are its own) and, on a PC, Intel's chips (phe_iwm_sta.c). What a core cannot do itself the PDD does: see a64wlan_caps(). */
+ * a64wlansec.cpp). Plain C types only: both languages include it. Two kinds of core can stand behind it: one that drives its
+ * chip by itself (the functions marked "phone" are for it; none in this repository) and Intel's chips (phe_iwm_sta.c). What a core cannot do itself the PDD does: see a64wlan_caps(). */
 #ifndef A64WLAN_API_H
 #define A64WLAN_API_H
 #ifdef __cplusplus

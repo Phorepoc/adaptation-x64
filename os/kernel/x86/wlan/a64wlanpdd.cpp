@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: EPL-2.0 OR GPL-2.0-or-later
 
 // a64wlanpdd.cpp -- "wlan.phys", the WHA physical device under the REAL 2010 wlanldd (the UMAC), over a WiFi chip core with the functions of
-// a64wlan_api.h: on a PC Intel's chips (phe_iwm_sta.c). The PinePhone's file of this name is where it comes from; what a core with
+// a64wlan_api.h: on a PC Intel's chips (phe_iwm_sta.c). What a core with
 // A64WLAN_CAP_SCAN / A64WLAN_CAP_BEACON and a core without them do differently is decided here at run time, so that both can use this one.
 // Nokia's own adaptations (TI's WVSS) have this exact shape: a DPhysicalDevice whose channel object is an
 // MWlanPddIface handing the UMAC a WHA::Wha.

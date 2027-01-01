@@ -71,6 +71,8 @@ static struct TVmx
 	TInt iTimerShift;								// the preemption timer counts the TSC >> this
 	TUint64 iTscHz;
 	TBool iInvpcid, iKnown;
+	TInt iFlushL1;									// before a guest is entered: ECache...
+	TBool iIbpb;									// after it has run
 	} Vmx;
 static DMutex* VmxLock;								// VmxUsers, VmxPages
 static TInt VmxUsers;
@@ -80,6 +82,45 @@ static class DVmxVcpu* Current[KMaxCpus];			// whose VMCS is loaded there
 static TUint32 LastRun[KMaxCpus];					// the vCPU (its number, never used twice) whose registers are in MSRs there
 static TUint32 VcpuSerial;
 static TUint32 VpidSlots;							// a bit for each machine
+
+// What a guest could read or steer through the processor's own caches and predictors, although no address leads there.
+//   - L1 Terminal Fault: on a processor without RDCL_NO a guest can read whatever the first-level data cache holds, whosever it is. The cache
+//     is emptied before every entry (with new microcode the flush also clears the fill, load and store buffers: MDS). A second thread of the
+//     same core can still fill it while the guest runs; only a processor without the fault, or one thread a core, closes that.
+//   - Branch target injection: the predictors a guest has trained are not used by anything after it: a barrier (IBPB) after every run, and
+//     the return stack is filled with harmless entries right after the exit (vmx_run.S).
+// Basis: Intel SDM volume 4 (the registers) and CPUID leaf 7; what is done where is as in FreeBSD's vmm (BSD-2-Clause; read, not copied).
+enum { ECacheKeep, ECacheFlush, ECacheRead };				// nothing to do; IA32_FLUSH_CMD; reading twice its size, without that command
+#ifndef HV_BARRIERS
+#define HV_BARRIERS 3								// bench only: 0 = none, 1 = the cache, 2 = the predictors, 5 = the cache by reading
+#endif
+const TInt KL1Pages = 16;
+static void BarrierProbe()
+	{
+	THvCpuid id;
+	CpuId(0, 0, id);
+	if (id.iA < 7) id.iD = 0; else CpuId(7, 0, id);
+	const TUint64 caps = (id.iD & 1u << 29) ? RdMsr(EMsrArchCaps) : 0;
+	Vmx.iFlushL1 = (caps & 1) || (caps & 1 << 3) ? ECacheKeep : (id.iD & 1u << 28) ? ECacheFlush : ECacheRead;		// RDCL_NO; the hypervisor below does it
+	Vmx.iIbpb = (id.iD & 1u << 26) != 0;
+	if (!(HV_BARRIERS & 1)) Vmx.iFlushL1 = ECacheKeep;
+	if (!(HV_BARRIERS & 2)) Vmx.iIbpb = FALSE;
+	if ((HV_BARRIERS & 4) && Vmx.iFlushL1) Vmx.iFlushL1 = ECacheRead;
+	Kern::Printf("[hv] between machines and system: level 1 cache %s, branch predictors %s", Vmx.iFlushL1 == ECacheKeep ? "not affected" : Vmx.iFlushL1 == ECacheFlush ? "flushed"
+		: "displaced", Vmx.iIbpb ? "reset" : "not reset (old microcode)");
+	}
+static inline void FlushL1()
+	{
+	if (Vmx.iFlushL1 == ECacheFlush) WrMsr(EMsrFlushCmd, 1);
+	else if (Vmx.iFlushL1 == ECacheRead)
+		{
+		const TLinAddr p = VmxPages.Va(NKern::NumberOfCpus());
+		for (TInt i = 0; i < KL1Pages; ++i) (void)*(volatile TUint8*)(p + (i << 12));		// (the translations first)
+		__asm__ __volatile__("lfence" : : : "memory");
+		for (TInt i = 0; i < KL1Pages << 12; i += 64) (void)*(volatile TUint8*)(p + i);
+		__asm__ __volatile__("lfence" : : : "memory");
+		}
+	}
 
 // the controls: what is wanted must be possible; what the processor insists on is added
 static TBool Controls(TUint32 aMsr, TUint32 aWant, TUint32& aValue)
@@ -136,6 +177,7 @@ static TInt VmxProbe()
 		if (t.iA && t.iB && t.iC) Vmx.iTscHz = (TUint64)t.iC * t.iB / t.iA;
 		}
 	if (!Vmx.iTscHz) Vmx.iTscHz = NKern::TimestampFrequency();
+	BarrierProbe();
 	Vmx.iKnown = TRUE;
 	return KErrNone;
 	}
@@ -193,7 +235,7 @@ static TInt VmxUse()
 	TInt r = KErrNone;
 	if (!VmxUsers)
 		{
-		r = VmxPages.Alloc(NKern::NumberOfCpus());
+		r = VmxPages.Alloc(NKern::NumberOfCpus() + (Vmx.iFlushL1 == ECacheRead ? KL1Pages : 0));
 		if (r == KErrNone)
 			{
 			r = EachCpu(&CpuOn);
@@ -699,7 +741,9 @@ DVmxVcpu::TWhy DVmxVcpu::Enter()
 		STablePtr gdt, idt;
 		__asm__ __volatile__("sgdt %0\n sidt %1" : "=m"(gdt), "=m"(idt));
 		__asm__ __volatile__("fxsave64 [%0]\n fxrstor64 [%1]" : : "r"(iC->iHostFx), "r"(iC->iFx) : "memory");
+		FlushL1();
 		failed = VmxRun(iC, iLaunched);
+		if (Vmx.iIbpb) WrMsr(EMsrPredCmd, 1);
 		__asm__ __volatile__("fxsave64 [%0]\n fxrstor64 [%1]" : : "r"(iC->iFx), "r"(iC->iHostFx) : "memory");
 		__asm__ __volatile__("lgdt %0\n lidt %1" : : "m"(gdt), "m"(idt));		// (an exit leaves both limits at FFFFh)
 		}

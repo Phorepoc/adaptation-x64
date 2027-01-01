@@ -26,7 +26,11 @@ A guest's processor runs as an ordinary thread. A physical interrupt always ends
 
 ## Security
 
-Opening the device needs the capability WriteDeviceData, as on arm64. A guest reaches its own memory and nothing else; each machine has its own EPT and its own VPIDs. Known gaps: the first-level data cache is not flushed before a guest is entered (L1 Terminal Fault, processors before 2019), and the branch predictors are not flushed between a guest and the system. Until both are done a guest has to be trusted.
+Opening the device needs the capability WriteDeviceData, as on arm64. A guest reaches its own memory and nothing else; each machine has its own EPT and its own VPIDs. On a processor with the L1 Terminal Fault the first-level data cache is emptied before every entry, by the processor's own command or, with a microcode that does not have it, by reading 64 KB; the branch predictors are reset after every run where the microcode can do that, and the return stack always is. The driver prints at its start which of these it uses.
+
+What an exit costs, measured on a Core m3-7Y30 with the microcode of its firmware (reading, no predictor reset), CPUID, without and with the barriers: 2,090 and 23,300 cycles for a guest with one processor, 2,640 and 9,000 cycles for one with two.
+
+Known gaps: the microcode of many firmwares is older than these commands and Phorepoc does not load a newer one, so the predictors stay as the guest left them. The second thread of the core that runs a guest can fill the cache while the guest runs. A guest that is not trusted needs a processor without these faults.
 
 ## Tests
 

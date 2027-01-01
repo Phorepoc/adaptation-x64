@@ -209,6 +209,28 @@ start:
 	jne fail_cpu
 	lea rsi, [rip + m_cpu]
 	call puts
+	mov r14d, 4096						/* what an exit that the driver answers takes */
+	lfence
+	rdtsc
+	shl rdx, 32
+	or rax, rdx
+	mov r13, rax
+1:	xor eax, eax
+	xor ecx, ecx
+	cpuid
+	dec r14d
+	jnz 1b
+	lfence
+	rdtsc
+	shl rdx, 32
+	or rax, rdx
+	sub rax, r13
+	shr rax, 12
+	push rax
+	lea rsi, [rip + m_exit]
+	call puts
+	pop rax
+	call puthex
 
 	/* the local APIC's timer: 50 interrupts of about 1 ms, half slept for and half spun for */
 	xor r11d, r11d
@@ -485,6 +507,7 @@ m_hello:	.asciz "G1 hello from 64-bit mode\n"
 m_mmio:		.asciz "G1 MMIO OK\n"
 m_port:		.asciz "G1 PORT OK\n"
 m_cpu:		.asciz "G1 CPUID OK, MSR fault and hypercall too\n"
+m_exit:		.asciz "G1 one exit takes, in cycles (hexadecimal) "
 m_timer:	.asciz "G1 TIMER OK: 50 APIC timer interrupts\n"
 m_ipi:		.asciz "G1 IPI OK: 200 round trips between 2 vCPUs\n"
 m_x2:		.asciz "G1 X2APIC OK: 10 TSC deadlines\n"

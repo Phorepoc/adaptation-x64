@@ -10,7 +10,8 @@
 // ---- model-specific registers
 enum
 	{
-	EMsrTsc = 0x10, EMsrPlatformId = 0x17, EMsrApicBase = 0x1B, EMsrFeatureControl = 0x3A, EMsrBiosSignId = 0x8B, EMsrMtrrCap = 0xFE,
+	EMsrTsc = 0x10, EMsrPlatformId = 0x17, EMsrApicBase = 0x1B, EMsrFeatureControl = 0x3A, EMsrSpecCtrl = 0x48, EMsrPredCmd = 0x49, EMsrBiosSignId = 0x8B, EMsrMtrrCap = 0xFE,
+	EMsrArchCaps = 0x10A, EMsrFlushCmd = 0x10B,
 	EMsrSysenterCs = 0x174, EMsrSysenterEsp = 0x175, EMsrSysenterEip = 0x176, EMsrMcgCap = 0x179, EMsrMcgStatus = 0x17A,
 	EMsrMiscEnable = 0x1A0, EMsrMtrrFix64k = 0x250, EMsrMtrrFix16k = 0x258, EMsrMtrrFix4k = 0x268, EMsrPat = 0x277, EMsrMtrrDefType = 0x2FF,
 	EMsrVmxBasic = 0x480, EMsrVmxPin = 0x481, EMsrVmxProc = 0x482, EMsrVmxExit = 0x483, EMsrVmxEntry = 0x484, EMsrVmxMisc = 0x485,

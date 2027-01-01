@@ -73,6 +73,18 @@ VmxExitPoint:							/* RSP = the host's, all other registers the guest's */
 	mov [rdi + 120], r15
 	mov rax, cr2
 	mov [rdi + KVmxCr2], rax
+	.rept 16							/* 32 returns predicted into these loops, not where the guest wants them */
+	call 6f
+7:	pause
+	lfence
+	jmp 7b
+6:	call 6f
+7:	pause
+	lfence
+	jmp 7b
+6:
+	.endr
+	add rsp, 32 * 8
 	pop rdi
 	xor eax, eax						/* nothing of the guest's stays in a register */
 	xor ecx, ecx

@@ -215,6 +215,10 @@ m_freem(struct mbuf *m)
 
 	for (; m != NULL; m = n) {
 		n = m->m_next;
+		if (m->m_flags & M_PHE_TX) {
+			m->m_flags &= ~M_PHE_TX;
+			phe_iwm_tx_freed(m->m_pkthdr.ph_cookie);
+		}
 		if (m->m_cl != NULL && --m->m_cl->refs == 0) {
 			m->m_cl->next = free_clusters;
 			free_clusters = m->m_cl;
@@ -256,6 +260,7 @@ m_copym(struct mbuf *m, int off, int len, int how)
 		return NULL;
 	*n = *m;
 	n->m_nextpkt = NULL;
+	n->m_flags &= ~M_PHE_TX;
 	if (n->m_cl != NULL)
 		n->m_cl->refs++;
 	return n;
@@ -532,8 +537,9 @@ refcnt_finalize(struct refcnt *r, const char *why)
 	}
 }
 
+/* One pass: the interrupt causes, the time-outs that are due, the waiting tasks. Returns the microseconds until the next time-out */
 unsigned int
-phe_iwm_service(void)
+phe_iwm_work(void)
 {
 	uint64_t now;
 
@@ -692,6 +698,12 @@ format(char *o, size_t n, const char *f, va_list ap)
 }
 
 int
+phe_iwm_vsnprintf(char *o, size_t n, const char *f, va_list ap)
+{
+	return format(o, n, f, ap);
+}
+
+int
 phe_iwm_snprintf(char *o, size_t n, const char *f, ...)
 {
 	va_list ap;
@@ -731,6 +743,7 @@ phe_iwm_panic(const char *f, ...)
 	phe_iwm_puts(b);
 	phe_iwm_puts("\n");
 	phe_iwm_silence();
+	phe_iwm_sta_panic();
 	for (;;)
 		phe_iwm_wait_us(1000000);
 }

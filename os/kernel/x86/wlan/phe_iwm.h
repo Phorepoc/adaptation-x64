@@ -29,7 +29,7 @@ int phe_iwm_up(void);
 int phe_iwm_scan(void);
 /* Stops the chip. May sleep. */
 void phe_iwm_down(void);
-/* One pass: the chip's interrupt causes, the time-outs that are due, the driver's waiting work. Returns the microseconds until the next time-out. */
+/* One pass: the chip's interrupt causes, the time-outs that are due, the driver's waiting work, the frames to send. Returns the microseconds until the next time-out. */
 unsigned int phe_iwm_service(void);
 
 struct phe_iwm_status {
@@ -43,6 +43,13 @@ struct phe_iwm_status {
 	unsigned int interrupts, rx_frames, no_buffer, mem_used, mem_size;
 };
 void phe_iwm_status(struct phe_iwm_status *);
+
+void phe_iwm_crash(void);				/* in the kernel's crash, interrupts off: the chip's DMA ends */
+
+/* The chip as a station, for the system's WLAN stack: a64wlan_api.h (phe_iwm_sta.c). It needs these from the board as well: */
+void phe_iwm_lock(void);				/* between the WLAN thread and the callers of a64wlan_tx(); held for a few instructions */
+void phe_iwm_unlock(void);
+/* and a64wlan_kick_tx(): phe_iwm_service() soon, on the WLAN thread */
 
 /* --- the board */
 

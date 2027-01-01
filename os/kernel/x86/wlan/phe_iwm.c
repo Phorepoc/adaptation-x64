@@ -10,7 +10,7 @@
 static struct iwm_softc *gSc;
 static volatile uint8_t *gRegs;
 static size_t gSize;
-static int gDead;
+static int gDead, gProbed;
 
 /* --- what phe_iwm_bsd.c asks of the driver */
 
@@ -69,6 +69,23 @@ phe_iwm_silence(void)
 
 /* --- phe_iwm.h */
 
+/* The system has crashed: the chip stops writing into memory. Registers only, no lock, no wait for an interrupt; the loops are bounded, and a processor that
+ * still runs the driver finds the chip reset. The caller then takes the bus from it (PCI bus master off), which nothing here turns on again. */
+void
+phe_iwm_crash(void)
+{
+	int n;
+
+	gDead = 1;
+	if (gRegs == NULL)
+		return;
+	*(volatile uint32_t *)(gRegs + IWM_CSR_INT_MASK) = 0;
+	bus_space_write_4(0, gRegs, IWM_CSR_RESET, bus_space_read_4(0, gRegs, IWM_CSR_RESET) | IWM_CSR_RESET_REG_FLAG_STOP_MASTER);
+	for (n = 0; n < 1000 && !(bus_space_read_4(0, gRegs, IWM_CSR_RESET) & IWM_CSR_RESET_REG_FLAG_MASTER_DISABLED); n++)
+		;							/* a read takes about a microsecond */
+	bus_space_write_4(0, gRegs, IWM_CSR_RESET, bus_space_read_4(0, gRegs, IWM_CSR_RESET) | IWM_CSR_RESET_REG_FLAG_SW_RESET);
+}
+
 int
 phe_iwm_attach(uint32_t aId, volatile void *aRegs, size_t aSize)
 {
@@ -123,6 +140,7 @@ phe_iwm_probe(void)
 		    le16toh(a.flags), n, (unsigned long long)gProbeUs / 1000);
 	else
 		printf("iwm0: no message from the firmware\n");
+	gProbed = err == 0;
 	return err;
 }
 
@@ -196,3 +214,5 @@ phe_iwm_status(struct phe_iwm_status *s)
 	s->running = (gSc->sc_ic.ic_if.if_flags & IFF_RUNNING) != 0;
 	s->rx_frames = gSc->sc_ic.ic_if.if_ipackets;
 }
+
+#include "phe_iwm_sta.c"

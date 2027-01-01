@@ -4,8 +4,8 @@
 // phe_iwm_ekern.cpp -- the kernel side of the Intel WiFi driver (phe_iwm.h): it finds the chip on the PCI bus, maps its registers, takes its interrupt as
 // a message and runs the driver in one DFC thread, "Wlan". The firmware is a file of the ROM, \resource\wlan\<the name Intel gives it>; without it, or
 // without a chip, nothing runs.
-// So far the chip is started, its firmware loaded and its own settings read; XK_IWM_SCAN=1 (a test build) also scans all channels and counts what it hears,
-// without the names of the networks. Nothing is sent to a network and none is joined.
+// Above it is the system's own WLAN stack: "wlan", the 2010 logical device (the UMAC, built into the kernel like the other built-in drivers), over
+// "wlan.phys" (a64wlanpdd.cpp). XK_IWM_SCAN=1 (a test build) has neither: it scans all channels and counts what it hears, without the names of the networks.
 #include <kernel/kern_priv.h>
 #include <kernel/kernel.h>
 #include <platform.h>
@@ -13,9 +13,16 @@
 #include "xk_pci.h"
 #include "xk_interrupt.h"
 #include "phe_iwm.h"
+#include "a64wlan_api.h"
 
 #ifndef XK_IWM_SCAN
 #define XK_IWM_SCAN 0
+#endif
+
+TBool X64OnCrash(void (*aFn)());					// xe_nkern.cpp
+#if !XK_IWM_SCAN
+DLogicalDevice* CreateLogicalDevice_wlanldd();	// the wlanldd's entry point, renamed by recipes/kernel.sh
+extern "C" void A64WlanPddInstall();				// a64wlanpdd.cpp
 #endif
 
 static TDynamicDfcQue* gQ;
@@ -84,6 +91,15 @@ static void ServiceDfcFn(TAny*)
 	}
 
 // --- what the driver needs
+static NFastMutex gTxLock;
+extern "C" void phe_iwm_lock(void) { NKern::FMWait(&gTxLock); }
+extern "C" void phe_iwm_unlock(void) { NKern::FMSignal(&gTxLock); }
+extern "C" void a64wlan_kick_tx(void)
+	{
+	if (gRunning)
+		gServiceDfc->Enque();
+	}
+
 extern "C" void phe_iwm_puts(const char* aText)
 	{
 	static char line[200];
@@ -99,6 +115,22 @@ extern "C" void phe_iwm_puts(const char* aText)
 			Kern::Printf("[wlan] %s", line);
 			}
 		}
+	}
+
+// --- and what a64wlanpdd.cpp and a64wlansec.cpp need
+extern "C" TDfcQue* A64WlanDfcQ() { return gQ; }
+// (weak: the USB host's kernel side has them too)
+extern "C" __attribute__((weak)) void ekseam_puts(const char* aText) { Kern::Printf("%s", aText); }
+extern "C" __attribute__((weak)) void ekseam_puthex(TUint32 aVal) { Kern::Printf("%08x", aVal); }
+extern "C" int phe_iwm_vsnprintf(char*, size_t, const char*, __builtin_va_list);
+extern "C" void shim_log(const char* aFmt, ...)
+	{
+	char line[400];
+	__builtin_va_list a;
+	__builtin_va_start(a, aFmt);
+	phe_iwm_vsnprintf(line, sizeof(line), aFmt, a);
+	__builtin_va_end(a);
+	Kern::Printf("%s", line);
 	}
 
 extern "C" uint64_t phe_iwm_time_us(void)
@@ -290,7 +322,28 @@ extern "C" void phe_iwm_scan_done(void)
 #endif
 	}
 
+// --- the end, when the kernel has crashed
+static void CrashStop()
+	{
+	phe_iwm_crash();
+	// bus master off, without the lock that another processor may hold: as nobody sets it again, this is the part that lasts
+	XkPortOutl(0xCF8, XkPciAddr(gLoc.iBus, gLoc.iDev, gLoc.iFn, 4));
+	const TUint32 v = XkPortInl(0xCFC);
+	XkPortOutl(0xCF8, XkPciAddr(gLoc.iBus, gLoc.iDev, gLoc.iFn, 4));
+	XkPortOutw(0xCFC, (TUint16)((v & ~4u) | 0x400u));
+	}
+
 // --- the start
+static volatile TBool gStarted;					// StartDfcFn has been through: the chip answers or never will
+
+// For whoever needs the station's address before the stack runs, from any thread
+extern "C" TBool A64WlanEnsureProbed(TInt aTimeoutMs)
+	{
+	for (TInt waited = 0; gQ && !gStarted && waited < aTimeoutMs; waited += 20)
+		NKern::Sleep(NKern::TimerTicks(20));
+	return a64wlan_is_probed() != 0;
+	}
+
 static void StartDfcFn(TAny*)
 	{
 	TInt r = phe_iwm_attach(gId, (volatile TAny*)gRegs, gRegsSize);
@@ -314,6 +367,7 @@ static void StartDfcFn(TAny*)
 		gRunning = ETrue;
 		ServiceDfcFn(NULL);
 		}
+	gStarted = ETrue;
 	}
 
 static TInt Start()
@@ -359,6 +413,16 @@ static TInt Start()
 	const TInt msi = X64MsiBind(b, d, f, &Isr, NULL);
 	Kern::Printf("[wlan] %04x:%04x at %02x:%02x.%d, registers at %lx (%x bytes), %s (%d)", gId & 0xFFFF, gId >> 16, b, d, f, (TUint64)base, gRegsSize,
 		msi == KErrNone ? "interrupts as messages" : "polled", msi);
+	X64OnCrash(&CrashStop);
+#if !XK_IWM_SCAN
+	// Built in: the engine loads them by name, finds them there, and frees them when it is idle. The reference of their own keeps them
+	DLogicalDevice* ld = CreateLogicalDevice_wlanldd();
+	r = ld ? Kern::InstallLogicalDevice(ld) : KErrNoMemory;
+	Kern::Printf("[wlan] the system's WLAN driver installed: %d", r);
+	if (r == KErrNone)
+		ld->Open();
+	A64WlanPddInstall();
+#endif
 	gStartDfc->Enque();
 	return KErrNone;
 	}

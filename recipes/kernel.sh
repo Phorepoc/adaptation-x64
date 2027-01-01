@@ -229,6 +229,20 @@ cc "$OBJ/b" "" "$BRD/xk_acpiec.cpp"
 if [ "${WLAN:-0}" != 0 ]; then
   bash "$X86/wlan/build_iwm.sh" "$OBJ/iwm" > "$OBJ/iwm.log" 2>&1 || { tail -20 "$OBJ/iwm.log"; exit 1; }
   cp "$OBJ/iwm/iwm_bsd.o" "$OBJ/b/"; cc "$OBJ/b" "-I $X86/wlan" "$X86/wlan/phe_iwm_ekern.cpp"
+  if [ "$WLAN" != scan ]; then
+    # the 2010 WLAN logical device (RCL_3, the tree the user side is built from) with kernel-lp64's copies of what LP64 changes, and the physical device
+    WPK=oss.FCL.sf.os.wlan; WB="$PHOREPOC_SYMBIAN/symbian-rcl3/$WPK"; WN="$KLP/os/symbian-rcl3/$WPK"; WT="$KOUT/wlan"
+    rm -rf "$WT"; mkdir -p "$WT"; mkdir "$WT/wlan_bearer"; cp -r "$WB/wlan_bearer/wlanldd" "$WT/wlan_bearer/"; cp -r "$WB/wlan_plat" "$WT/"; cp -r "$WN"/* "$WT/"
+    WD="$WT/wlan_bearer/wlanldd"
+    WI="-DRD_WLAN_DDK -DNDEBUG -fno-access-control -fno-threadsafe-statics -I $X86/wlan -I $WT/wlan_plat/wlan_hal_api/inc -I $WT/wlan_plat/wlan_osa_api/inc \
+        -I $WT/wlan_plat/wlan_hpa_api/inc -I $WT/wlan_plat/wlan_busaccess_api/inc"
+    cc "$OBJ/b" "$MED $WI" "$X86/wlan/a64wlanpdd.cpp"; cc "$OBJ/b" "$MED $WI" "$X86/wlan/a64wlansec.cpp"
+    python3 "$HERE/recipes/wlanldd_sources.py" "$WD/wlan_symbian/wlanldd_symbian/group" > "$OBJ/wlanldd.txt" || exit 1
+    while IFS='|' read -r src defs; do
+      cc "$OBJ/b" "$MED $WI -I $WD/wlan_symbian/wlanldd_symbian/inc -I $WD/wlan_common/umac_common/inc -I $WD/wlan_common/osa_common/inc \
+        -I $WB/wlan_bearer/wlanengine/wlan_symbian/wlanengine_symbian_3.1/inc $defs" "$src"
+    done < "$OBJ/wlanldd.txt"
+  fi
 fi
 # USB_HOST=1: USB keyboards, mice and gamepads: the FreeBSD USB stack with its xHCI driver from pheusb (PHEUSB = its checkout,
 # default: beside this repository), its kernel side and its HID client; no USB logical devices.

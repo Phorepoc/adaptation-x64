@@ -202,6 +202,7 @@ struct rwlock { int rwl; };
 #define M_WAIT M_WAITOK
 #define M_EXT 0x0001
 #define M_PKTHDR 0x0002
+#define M_PHE_TX 0x8000			/* m_freem() tells phe_iwm_tx_freed(m_pkthdr.ph_cookie) */
 #define M_COPYALL 1000000000
 struct phe_cluster;
 struct mbuf {
@@ -246,7 +247,12 @@ typedef unsigned long bus_size_t;
 typedef uint64_t bus_addr_t;
 typedef int bus_dma_tag_t;
 #define bus_space_read_4(t, h, o) (*(volatile uint32_t *)((h) + (o)))
+#ifdef PHE_IWM_REG_HOOK				/* the test's registers are memory: it has to see the writes */
+void phe_iwm_test_write(unsigned long, uint32_t);
+#define bus_space_write_4(t, h, o, v) phe_iwm_test_write(o, v)
+#else
 #define bus_space_write_4(t, h, o, v) ((void)(*(volatile uint32_t *)((h) + (o)) = (v)))
+#endif
 #define bus_space_write_1(t, h, o, v) ((void)(*(h + (o)) = (v)))
 #define BUS_SPACE_BARRIER_READ 1
 #define BUS_SPACE_BARRIER_WRITE 2

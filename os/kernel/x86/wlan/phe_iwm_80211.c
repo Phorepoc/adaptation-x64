@@ -20,6 +20,7 @@ new_state(struct ieee80211com *ic, enum ieee80211_state to, int arg)
 {
 	ic->ic_state = to;
 	wakeup(&ic->ic_state);
+	phe_iwm_sta_state(to);
 	return 0;
 }
 
@@ -35,6 +36,7 @@ void
 ieee80211_end_scan(struct ifnet *ifp)
 {
 	phe_iwm_scans++;
+	phe_iwm_sta_scan_done();
 	phe_iwm_scan_done();
 }
 
@@ -155,7 +157,8 @@ void
 ieee80211_inputm(struct ifnet *ifp, struct mbuf *m, struct ieee80211_node *ni, struct ieee80211_rxinfo *rxi, struct mbuf_list *ml)
 {
 	ifp->if_ipackets++;
-	phe_iwm_rx(mtod(m, const uint8_t *), m->m_len, rxi->rxi_rssi - 100, rxi->rxi_chan, rxi->rxi_flags);	/* IWM_MIN_DBM = -100 */
+	if (!phe_iwm_sta_input(m, rxi))
+		phe_iwm_rx(mtod(m, const uint8_t *), m->m_len, rxi->rxi_rssi - 100, rxi->rxi_chan, rxi->rxi_flags);	/* IWM_MIN_DBM = -100 */
 	m_freem(m);
 }
 
@@ -165,10 +168,12 @@ if_input(struct ifnet *ifp, struct mbuf_list *ml)
 	return ml_purge(ml);					/* empty: the frames went to phe_iwm_rx() */
 }
 
-/* --- sent: not yet, nothing calls for it before a station joins a network */
+/* --- sent: the frames of the system's own stack go to iwm_tx() directly (phe_iwm_sta.c) */
 int
 ieee80211_send_mgmt(struct ieee80211com *ic, struct ieee80211_node *ni, int type, int arg1, int arg2)
 {
+	if (type == IEEE80211_FC0_SUBTYPE_PROBE_REQ)
+		phe_iwm_sta_beacons_missed();			/* iwm_rx_bmiss(), the only one that asks */
 	return ENOTSUP;
 }
 
@@ -195,7 +200,7 @@ ieee80211_get_txkey(struct ieee80211com *ic, const struct ieee80211_frame *wh, s
 struct mbuf *
 ieee80211_encrypt(struct ieee80211com *ic, struct mbuf *m, struct ieee80211_key *k)
 {
-	m_freem(m);						/* the chip encrypts (CCMP); nothing else is offered */
+	m_freem(m);						/* iwm_tx() asks for it with a key that is not CCMP: there is none */
 	return NULL;
 }
 

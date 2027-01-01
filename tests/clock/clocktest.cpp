@@ -193,6 +193,8 @@ TInt E32Main()
 		SetMsr(0x774, want);											// 0: speed
 		Speeds("HWP, for speed");
 		}
+	RDebug::Printf("[clock] once more, %d ms after the start", User::NTickCount());
+	for (TInt i = 0; i < 2; ++i) Steps(i, perMs);
 	RDebug::Printf("[clock] DONE");
 	User::After(1500000);
 	if (CLOCK_RESTART) Dev.Control(EClockRestart);

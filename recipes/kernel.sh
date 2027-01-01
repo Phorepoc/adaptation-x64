@@ -173,11 +173,11 @@ fi
 # the e1000 NIC (PDD) + the real Ethernet LDD: built-in devices 1 and 2
 if [ "$TL" = 0 ] || [ "$TL" -ge 3 ]; then
 cc "$OBJ/b" "$MED -DCreateLogicalDevice=CreateLogicalDevice_enet" "$EKA/drivers/ethernet/d_ethernet.cpp"; cc "$OBJ/b" "$MED" "$BRD/xk_e1000.cpp"
-fi
-if [ "$TL" = 0 ]; then
 # Open C pipe(): the 2010 pipe LDD (unmodified; entry points renamed) = built-in device 8, pipelib.ldd
 cc "$OBJ/b" "$MED -I $EKA/drivers/pipe -DCreateLogicalDevice=CreateLogicalDevice_pipe -DKernelModuleEntry=KernelModuleEntry_pipe" "$EKA/drivers/pipe/dpipe.cpp"
 cc "$OBJ/b" "" "$BRD/xk_pipe.cpp"
+fi
+if [ "$TL" = 0 ]; then
 cc "$OBJ/b" "" "$PHOREPOC_CORE/os/src/pheklog/pheklog.cpp"		# the messages for dmesg
 # Graphics Resource (RSgImage) + the NGA surface manager: the 2010 sg extension, sgdevice LDD (built-in device 7) and the
 # reference surface manager driver (extension + LDD, built-in device 9), unmodified, entry points renamed; started by

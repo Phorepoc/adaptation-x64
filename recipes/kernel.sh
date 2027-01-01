@@ -24,6 +24,7 @@
 # the ROM bank beyond twice the files, BUILD_ID = the text the monitor's "ver" shows. Unset = the full kernel.
 # KPROTECT=0 = without the protection of the kernel's memory (os/kernel/x86/board/xk_protect.cpp), to compare.
 # KSPEED=0 = the processor keeps the clock rate the firmware asked for (os/kernel/x86/board/xk_speed.cpp), to compare.
+# KIDLE=0 = an idle processor only halts; KIDLE=n = it may use a deeper state that takes n microseconds at most to leave (xk_idle.cpp).
 # EXPORTS_ONLY=1: stops after the kernel's export list ($KOUT/ekern.lp64.def, driver.env), which recipes/driver.sh builds drivers
 # that are files against; no ROM file list is needed for it.
 set -eu
@@ -79,6 +80,7 @@ DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D_
 [ -z "${SMAP_AUDIT:-}" ] || DEFS="$DEFS -DXK_SMAP_AUDIT"
 [ -z "${KPROTECT:-}" ] || DEFS="$DEFS -DXK_PROTECT=$KPROTECT"
 [ -z "${KSPEED:-}" ] || DEFS="$DEFS -DXK_SPEED=$KSPEED"
+[ -z "${KIDLE:-}" ] || DEFS="$DEFS -DXK_IDLE_US=$KIDLE"
 [ -z "${KHEAP_MAX:-}" ] || DEFS="$DEFS -DXK_KHEAP_MAX=$KHEAP_MAX"
 MM="-I $X64/mm -I $EKA/include/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible/mmu \
     -I $EKA/include/memmodel/epoc/mmubase -I $EKA/memmodel/epoc/mmubase"
@@ -129,7 +131,7 @@ gcc -m64 -fno-pic -c "$BRD/xk_aptramp.S" -o "$OBJ/b/xk_aptramp.o"
 [ "${EXPORTS_ONLY:-0}" = 1 ] || gcc -m64 -fno-pic -DUIMAGE_SECTION_ROMFILES -DUIMAGE_BIN="\"$ROMF\"" -c "$BRD/xk_uimage.S" -o "$OBJ/b/xk_uimage.o"
 cc "$OBJ/b" "" "$LPK/p64loader.cpp"
 cc "$OBJ/b" "" "$X64/xboot.cpp"
-for f in xk_entry xk_serial xk_irq xk_smp xk_interrupt xk_protect xk_speed; do cc "$OBJ/b" "" "$BRD/$f.cpp"; done
+for f in xk_entry xk_serial xk_irq xk_smp xk_interrupt xk_protect xk_speed xk_idle; do cc "$OBJ/b" "" "$BRD/$f.cpp"; done
 cc "$OBJ/b" "-DDbgMemDump=DbgMemDump_ncirq" "$EKA/nkernsmp/x86/ncirq.cpp"
 cc "$OBJ/b" "-fno-access-control" "$BRD/xk_threaddump.cpp"
 cc "$OBJ/b" "-DKernelModuleEntry=X64ExstartEntry -DInitExtension=X64ExstartInit" "$EKA/kernel/exstart.cpp"

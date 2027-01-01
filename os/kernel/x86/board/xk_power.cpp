@@ -262,6 +262,7 @@ void TX64PowerButton::ReleaseDfc(TAny* aPtr)
 	}
 
 TUint32 X64ProcessorSpeed();				// xk_speed.cpp
+TUint32 X64IdleStates();					// xk_idle.cpp
 void X64StartPower()
 	{
 	const TUint32 old = NKern::ThreadSetCpuAffinity(NKern::CurrentThread(), 0);	// (the others did it as they started)
@@ -271,6 +272,10 @@ void X64StartPower()
 		Kern::Printf("[power] the processor chooses its clock rate, steps %d to %d", steps & 0xFF, steps >> 8);
 	else
 		Kern::Printf("[power] the clock rate stays as the firmware left it");
+	if (const TUint32 us = X64IdleStates())
+		Kern::Printf("[power] idle processors sleep deeply, %d us to wake up", us);
+	else
+		Kern::Printf("[power] idle processors halt");
 	DX64PowerController* c = new DX64PowerController;
 	DX64PowerHandler* h = new DX64PowerHandler;
 	if (!c || !h)

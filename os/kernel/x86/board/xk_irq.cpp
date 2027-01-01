@@ -45,6 +45,7 @@ static inline TUint8 inb(TUint16 aPort)
 
 extern "C" void send_resched_ipis(TUint32 aMask);			// x64s_ncsched.cpp
 extern "C" TBool X64_HaltPollEnd(TInt aCpu);				// x64s_ncutils.cpp
+extern "C" void X64_IdleWoken(TInt aCpu);					// xk_idle.cpp
 extern "C" TUint32 X64_HaltPollTscPerUs;
 static inline TUint64 Rdtsc()
 	{ TUint32 lo, hi; __asm__ __volatile__("rdtsc" : "=a"(lo), "=d"(hi)); return (TUint64)hi<<32 | lo; }
@@ -644,6 +645,7 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 	TSubScheduler& ss = SubScheduler();
 	++ss.iSSX.iIrqNestCount;				// -1 = not in an ISR
 	++ss.iSSX.iIrqCount;
+	X64_IdleWoken(ss.iCpuNum);
 	if (X64_HaltPollEnd(ss.iCpuNum))		// a wake-up sent to this CPU's idle loop as a store counts as the IPI
 		ss.iRescheduleNeededFlag = TRUE;
 
@@ -836,21 +838,21 @@ extern "C" TUint32 X64_NanoWaitCalibration()
 	return (TUint32)ps;
 	}
 
-extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle)	// NKIdle, interrupts off
+extern "C" TBool X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle)	// NKIdle, interrupts off. ETrue = no tick until it wakes
 	{
 	if (!LapicCountsPerMs)
-		return;
+		return EFalse;
 	if (aCpu != 0)
 		{
 		ApTickStopped[aCpu] = 1;
 		LapicWr(0x380, 0);					// initial count 0 stops the timer
-		return;
+		return ETrue;
 		}
 	if (aOthersNotIdle || !TimerQReady || !X64_TscPerMs)
-		return;								// another CPU is busy: cpu 0 keeps ticking for it
+		return EFalse;						// another CPU is busy: cpu 0 keeps ticking for it
 	TInt n = NTimerQ::IdleTime();			// ticks before the next expiry (may be pessimistic)
 	if (n < 3)
-		return;
+		return EFalse;
 	if (n > KMaxIdleMs + 1)
 		n = KMaxIdleMs + 1;
 	// a tick that is due already (asked before the count is read: the count then belongs to the period after it)
@@ -865,7 +867,7 @@ extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle)	// NKIdle, i
 	if (__atomic_load_n(&TheScheduler.iCpusNotIdle, __ATOMIC_SEQ_CST) & ~1u)
 		{	// an AP left idle after DoIdle looked: it may have missed the flag (X64_IdleKickCpu0) -- keep ticking
 		__atomic_store_n(&Cpu0Tickless, EFalse, __ATOMIC_SEQ_CST);
-		return;
+		return EFalse;
 		}
 	LapicWr(0x320, KVecTimer | (1u<<17));	// periodic with the sleep as its period: a late expiry is then measurable
 	Cpu0SleepCounts = LapicCountsPerMs * (TUint32)(n - 1);
@@ -880,7 +882,9 @@ extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle)	// NKIdle, i
 		{
 		LapicWr(0x380, LapicCountsPerMs);
 		__atomic_store_n(&Cpu0Tickless, EFalse, __ATOMIC_SEQ_CST);
+		return EFalse;
 		}
+	return ETrue;
 	}
 
 // An AP that has just marked itself not idle (DoIdle): with cpu 0 asleep the timer queue stands, so wake it -- a timer

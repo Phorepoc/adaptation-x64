@@ -149,7 +149,9 @@ EXPORT_C TUint32 NKern::CpuTimeMeasFreq()
  * as in the 2010 ARM version (nkernsmp/arm/ncutils.cpp), stays for a wake without an interrupt (halt polling).
  * No core retirement: the 2010 x86 kernel has none either. Entered and left with interrupts on. */
 extern "C" SCpuIdleHandler CpuIdleHandler;			/* x64s_ncsched.cpp */
-extern "C" void X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle);		/* xk_irq.cpp */
+extern "C" TBool X64_IdleTickStop(TInt aCpu, TUint32 aOthersNotIdle);		/* xk_irq.cpp */
+extern "C" TBool X64_IdleExpectLong(TInt aCpu);							/* xk_idle.cpp */
+extern "C" void X64_IdleSleep(TInt aCpu, TBool aLong);
 extern "C" void X64_IdleTickStart(TInt aCpu);
 extern "C" void X64_IdleKickCpu0();
 
@@ -233,12 +235,12 @@ extern "C" void NKIdle(TUint32 aStage)
         (*cih->iHandler)(cih->iPtr, aStage, SubScheduler().iUncached);
     else if (!(aStage & SCpuIdleHandler::EPostamble))
         {   /* an AP sleeps with its local-APIC timer stopped; cpu 0, with every CPU idle, until its next timer is due
-               (xk_irq.cpp X64_IdleTickStop: aStage = the other CPUs not idle) */
+               (xk_irq.cpp X64_IdleTickStop: aStage = the other CPUs not idle). With a deep state (xk_idle.cpp) both only
+               when a long sleep is expected */
         const TInt cpu = SubScheduler().iCpuNum;
         if (!HaltPoll(cpu))
             {
-            X64_IdleTickStop(cpu, aStage);
-            __asm__ __volatile__("sti; hlt; cli" : : : "memory");
+            X64_IdleSleep(cpu, X64_IdleExpectLong(cpu) && X64_IdleTickStop(cpu, aStage));
             X64_IdleTickStart(cpu);
             }
         }

@@ -178,6 +178,7 @@ awk '/KConvertCode\[\] *=/{on=1;next} on&&/^ *};/{print "}";exit} on{print}' "$S
 [ "$(grep -c "EStdKey" "$OBJ/b/xk_kbdtable.inc")" -gt 50 ] || { echo "kernel.sh: keyboard table extraction failed"; exit 1; }
 cc "$OBJ/b" "-I $OBJ/b $SD -DX64StartKeyboard=X64StartKeyboardI8042" "$BRD/xk_keyboard.cpp"
 cc "$OBJ/b" "" "$BRD/xk_timesync.cpp"; cc "$OBJ/b" "" "$BRD/xk_absmouse.cpp"
+cc "$OBJ/b" "" "$BRD/xk_bdchannel.cpp"; cc "$OBJ/b" "" "$BRD/xk_vmmchannel.cpp"
 cc "$OBJ/b" "-DCreateLogicalDevice=CreateLogicalDevice_soundsc -DKernelModuleEntry=KernelModuleEntry_soundsc" "$EKA/drivers/soundsc/soundldd.cpp"
 cc "$OBJ/b" "" "$BRD/xk_ac97.cpp"; cc "$OBJ/b" "" "$BRD/xk_hda.cpp"; cc "$OBJ/b" "" "$BRD/xk_sound.cpp"
 fi

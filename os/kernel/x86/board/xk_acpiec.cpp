@@ -12,6 +12,7 @@
 #include "xk_acpiec.h"
 
 static const TInt KHalPowerBattery = 0x5048;	// core phhal.h EPhHalPowerBattery: { percent, charging, mV, external power }
+DPowerHal* X64PowerHal;					// the power HAL below, for a later one that answers more (phe_iwm_ekern.cpp); NULL = none
 static const TInt KReadEveryMs = 5000;
 
 static TUint8 EcIn(void*, TUint16 aPort)
@@ -52,6 +53,7 @@ TInt DX64Battery::Start(TUint16 aData, const AcpiEc::TBatteryFields& aFields)
 		return r;
 	iDfc.SetDfcQ(iQ);
 	Register();
+	X64PowerHal = this;
 	iDfc.Enque();
 	return KErrNone;
 	}

@@ -8,6 +8,7 @@
 // "wlan.phys" (a64wlanpdd.cpp). XK_IWM_SCAN=1 (a test build) has neither: it scans all channels and counts what it hears, without the names of the networks.
 #include <kernel/kern_priv.h>
 #include <kernel/kernel.h>
+#include <kernel/kpower.h>
 #include <platform.h>
 #include <e32rom.h>
 #include "xk_pci.h"
@@ -352,6 +353,28 @@ extern "C" TBool A64WlanEnsureProbed(TInt aTimeoutMs)
 	return a64wlan_is_probed() != 0;
 	}
 
+// The WLAN engine gets the station's address from the power HAL (EPhHalPowerWlanMac); everything else goes on to the HAL that was there
+extern DPowerHal* X64PowerHal;					// xk_acpiec.cpp
+class DWlanPowerHal : public DPowerHal
+	{
+public:
+	DWlanPowerHal() : iNext(X64PowerHal) { Register(); X64PowerHal = this; }
+	TInt PowerHalFunction(TInt aFunction, TAny* a1, TAny* a2);
+private:
+	DPowerHal* iNext;
+	};
+TInt DWlanPowerHal::PowerHalFunction(TInt aFunction, TAny* a1, TAny* a2)
+	{
+	if (aFunction != 0x574C)					// core phhal.h EPhHalPowerWlanMac: a1 = a TDes8 for 6 bytes
+		return iNext ? iNext->PowerHalFunction(aFunction, a1, a2) : KErrNotSupported;
+	if (!A64WlanEnsureProbed(20000))
+		return KErrNotReady;
+	TUint8 mac[6];
+	a64wlan_mac_addr(mac);
+	Kern::InfoCopy(*(TDes8*)a1, TPtrC8(mac, 6));
+	return KErrNone;
+	}
+
 static void StartDfcFn(TAny*)
 	{
 	TInt r = phe_iwm_attach(gId, (volatile TAny*)gRegs, gRegsSize);
@@ -431,6 +454,8 @@ static TInt Start()
 	if (r == KErrNone)
 		ld->Open();
 	A64WlanPddInstall();
+	if (!new DWlanPowerHal)
+		return KErrNoMemory;
 #endif
 	gStartDfc->Enque();
 	return KErrNone;

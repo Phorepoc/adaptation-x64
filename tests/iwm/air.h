@@ -67,7 +67,7 @@ static struct TAir
 	TUint8 pmk[32], gtk[16], anonce[32], ptk[48];
 	TBool have_ptk, open;					// open = the handshake is done: data passes
 	TUint64 tx_pn, rx_pn, gtk_pn, replay;
-	int auths, assocs, leaves, bad_mic, data, bad_data, probes;
+	int auths, assocs, reassocs, leaves, bad_mic, data, bad_data, probes;
 	TUint64 next_beacon;
 	int seq;
 	struct { TUint8 f[2400]; int len; TUint64 at; } q[64];
@@ -196,13 +196,15 @@ static int air_hears(const uint8_t* f, int len, int encrypted)
 		memcpy(b + h, body, 6);
 		ap_send(b, h + 6);
 		}
-	else if (type == 0x00)
+	else if (type == 0x00 || type == 0x20)			// the stack comes with a reassociation when it was here before
 		{
-		++ap.assocs;
+		++(type ? ap.reassocs : ap.assocs);
+		if (type)
+			check(len > 34 && memcmp(f + 28, KBssid, 6) == 0 && f[34] == 0, "a reassociation names the base station it was with");
 		ap.open = ap.have_ptk = EFalse;
 		if (!ap.answers)
 			return 1;
-		const int h = ap_head(b, 0x10, 0, chip_mac);
+		const int h = ap_head(b, type + 0x10, 0, chip_mac);
 		const TUint8 body[] = { 0x31, 4, (TUint8)ap.assoc_status, 0, 1, 0xc0, 1, 8, 0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36, 50, 4, 48, 72, 96, 108,
 			0xdd, 24, 0, 0x50, 0xf2, 2, 1, 1, 0, 0, 3, 0xa4, 0, 0, 0x27, 0xa4, 0, 0, 0x42, 0x43, 0x5e, 0, 0x62, 0x32, 0x2f, 0 };
 		memcpy(b + h, body, sizeof(body));

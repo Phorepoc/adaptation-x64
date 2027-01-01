@@ -179,13 +179,13 @@ TBool PretendWork(TUint64 aNow)
 	now = aNow;
 	air();
 	chip_work();
-	const TInt state[6] = { ap.auths, ap.assocs, ap.open, ap.leaves, ap.bad_mic, failures };
+	const TInt state[6] = { ap.auths, ap.assocs + ap.reassocs, ap.open, ap.leaves, ap.bad_mic, failures };
 	if (memcmp(state, told, sizeof(told)) != 0 && logs < 200)
 		{
 		++logs;
 		memcpy(told, state, sizeof(told));
-		shim_log("[pretend] base station: %d authentications, %d associations, data %s, %d left, %d wrong passwords; %d frames of data, %d bad; ARP %d DHCP %d echo %d UDP %d other %d; checks %d, failed %d\n",
-			ap.auths, ap.assocs, ap.open ? "open" : "closed", ap.leaves, ap.bad_mic, ap.data, ap.bad_data, NetArps, NetDhcps, NetPings, NetUdps, NetOther, checks, failures);
+		shim_log("[pretend] base station: %d authentications, %d + %d associations, data %s, %d left, %d wrong passwords; %d frames of data, %d bad; ARP %d DHCP %d echo %d UDP %d other %d; checks %d, failed %d\n",
+			ap.auths, ap.assocs, ap.reassocs, ap.open ? "open" : "closed", ap.leaves, ap.bad_mic, ap.data, ap.bad_data, NetArps, NetDhcps, NetPings, NetUdps, NetOther, checks, failures);
 		}
 	const TBool irq = chip_interrupt != 0;
 	chip_interrupt = 0;

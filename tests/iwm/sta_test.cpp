@@ -88,7 +88,7 @@ void TStack::ReceivePacket(TStatus, const void* aFrame, TUint16 aLength, TRate, 
 	case 0x80: ++iBeacons; check(aChannel == (TUint)KChannel, "the channel a beacon was heard on"); break;
 	case 0x50: ++iProbeResponses; break;
 	case 0xb0: ++iAuth; iAuthStatus = f[28]; break;
-	case 0x10: ++iAssoc; iAssocStatus = f[26]; break;
+	case 0x10: case 0x30: ++iAssoc; iAssocStatus = f[26]; break;
 	case 0xa0: case 0xc0: ++iDeauth; iReason = f[24]; break;
 	case 0x08: case 0x88:
 		iLastLen = aLength;
@@ -233,12 +233,14 @@ static void send_auth()
 	send_plain(f, h + 6);
 	}
 
+static TBool again;						// the association is asked for with a reassociation
 static void send_assoc()
 	{
 	TUint8 f[200];
-	int n = head(f, 0x00, 0);
+	int n = head(f, again ? 0x20 : 0x00, 0);
 	const TUint8 fixed[4] = { 0x31, 4, 10, 0 };
 	memcpy(f + n, fixed, 4); n += 4;
+	if (again) { memcpy(f + n, KBssid, 6); n += 6; }
 	f[n++] = 0; f[n++] = sizeof(KSsid) - 1;
 	memcpy(f + n, KSsid, sizeof(KSsid) - 1); n += sizeof(KSsid) - 1;
 	const TUint8 rates[] = { 1, 8, 0x82, 0x84, 0x8b, 0x96, 12, 18, 24, 36, 50, 4, 48, 72, 96, 108 };
@@ -507,6 +509,10 @@ int main(int argc, char** argv)
 	COMMAND(EResetResponse, Reset());
 	t_pmk(KPassword, KSsid, up.iPmk);
 	check(connect() == 0 && echo("now the right one"), "the right one works");
+	COMMAND(EResetResponse, Reset());
+	again = ETrue;
+	check(connect() == 0 && ap.reassocs == 1 && chip.assoc && echo("back again"), "a reassociation works as well");
+	again = EFalse;
 
 	chapter("lost beacons");
 	wait_ms(1000);

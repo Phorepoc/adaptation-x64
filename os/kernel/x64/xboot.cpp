@@ -233,7 +233,7 @@ static TUint32 RamTopFromMultiboot(TUint32 aInfo, TUint32 aFrom)
 		}
 	if (!upper && !mmap)
 		Die("no multiboot2 meminfo tag");
-	TUint64 top = upper > aFrom ? upper : 0;
+	TUint64 top = upper > aFrom && !mmap ? upper : 0;		// (the map knows of holes that mem_upper does not)
 	if (mmap && mmap[2] >= 24)
 		{
 		const TUint32 n = (mmap[1] - 16) / mmap[2];

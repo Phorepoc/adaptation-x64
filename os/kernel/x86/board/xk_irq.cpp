@@ -15,6 +15,7 @@
 
 #include <x86_mem.h>
 #include <assp.h>			// Interrupt::AddTimingEntropy
+#include "x64_useraccess.h"
 #include "xk_interrupt.h"
 #include "../port/x64ekern/x64_root.h"
 #include "xk_board.h"
@@ -245,9 +246,74 @@ void PushExcInfoOnUserStack(TX86ExcInfo* aInfo, TInt aType)
 	aInfo->iEsp3 = (TX86Reg)sp;
 	}
 
+#ifdef XK_SMAP_AUDIT
+// Bench: an access of the kernel to a program's memory with the door closed is written down, done in a single step, and the door closes again
+struct SSmapPlace { TUint64 iRip, iFrom[4]; TUint64 iAddr; volatile TUint32 iCount; };
+const TInt KSmapPlaces = 400;
+SSmapPlace SmapPlaces[KSmapPlaces];
+volatile TInt SmapPlaceCount;
+static TUint32 SmapLock;
+extern char __code_base[], __utext_base[];
+static TBool SmapAudit(SX64TrapFrame* aFrame, TUint aVec)
+	{
+	const TUint64 KAc = 1u << 18, KTf = 1u << 8;
+	if (aVec == 1 && !(aFrame->iCs & 3) && (aFrame->iRflags & KTf))
+		{ aFrame->iRflags &= ~(KAc | KTf); return ETrue; }
+	if (!X64_Smap || aVec != 14 || (aFrame->iCs & 3) || (aFrame->iError & 5) != 1 || (aFrame->iRflags & KAc))
+		return EFalse;
+	TUint64 cr2;
+	__asm__ __volatile__("mov %0, cr2" : "=r"(cr2));
+	SSmapPlace p; memclr(&p, sizeof(p));
+	p.iRip = aFrame->iRip; p.iAddr = cr2;
+	const TUint64* s = (const TUint64*)aFrame->iRsp;
+	TInt n = 0;
+	for (TInt i = 0; i < 40 && n < 4; ++i)
+		if (s[i] >= (TUint64)__code_base && s[i] < (TUint64)__utext_base) p.iFrom[n++] = s[i];
+	while (__atomic_exchange_n(&SmapLock, 1, __ATOMIC_SEQ_CST)) __asm__ __volatile__("pause");
+	TInt i = 0;
+	for (; i < SmapPlaceCount; ++i) if (SmapPlaces[i].iRip == p.iRip && SmapPlaces[i].iFrom[0] == p.iFrom[0]) break;
+	if (i == SmapPlaceCount && i < KSmapPlaces) { SmapPlaces[i] = p; ++SmapPlaceCount; }
+	if (i < KSmapPlaces) ++SmapPlaces[i].iCount;
+	__atomic_store_n(&SmapLock, 0, __ATOMIC_SEQ_CST);
+	const TUint8 op = *(const TUint8*)aFrame->iRip;
+	aFrame->iRflags |= (op == 0xF3 || op == 0xF2) ? KAc : KAc | KTf;		// (a repeated move steps once per element: the door stays open until the call ends)
+	return ETrue;
+	}
+#endif
+
+// The ROM belongs to user mode in the page tables, as programs run from it, and the kernel reads it in many places (headers of programs, the
+// root directory, constants of drivers). That is no access to a program's memory: nobody can change the ROM. The one instruction is done
+// again with the door open, and the trap after it closes the door. A place that does this often opens the door itself.
+static TBool RomRead(SX64TrapFrame* aFrame, TUint aVec)
+	{
+	const TUint64 KAc = 1u << 18, KTf = 1u << 8;
+	if (!X64_Smap || (aFrame->iCs & 3))
+		return EFalse;
+	if (aVec == 1 && (aFrame->iRflags & (KAc | KTf)) == (KAc | KTf))
+		{
+		aFrame->iRflags &= ~(KAc | KTf);
+		return ETrue;
+		}
+	if (aVec != 14 || (aFrame->iRflags & KAc) || (aFrame->iError & 0x1F) != 1)		// a present page, the kernel, a read, no instruction
+		return EFalse;
+	TUint64 cr2;
+	__asm__ __volatile__("mov %0, cr2" : "=r"(cr2));
+	if (cr2 < X64_RomBase || cr2 >= X64_RomEnd)
+		return EFalse;
+	aFrame->iRflags |= KAc | KTf;
+	return ETrue;
+	}
+
 static void HandleException(SX64TrapFrame* aFrame)
 	{
 	const TUint vec = (TUint)aFrame->iVector;
+#ifndef XK_SMAP_AUDIT
+	if (RomRead(aFrame, vec))
+		return;
+#else
+	if (SmapAudit(aFrame, vec))
+		return;
+#endif
 	TSubScheduler& ss = SubScheduler();
 	if (vec==2 || vec==8 || vec==18 || !K::TheNullThread || !ss.iCurrentThread
 			|| ss.iSSX.iIrqNestCount >= 0 || ss.iKernLockCount != 0)
@@ -509,6 +575,7 @@ static void StaleTickRescue(TSubScheduler& aSS)		// cpu 0, in its reschedule-IPI
 
 extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 	{
+	X64UserOff();						// (the program, or the copy that was interrupted, may have left it open)
 	StaleTickCheck();
 	const TUint vec = (TUint)aFrame->iVector;
 	if (vec < 32)

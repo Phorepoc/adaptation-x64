@@ -89,7 +89,7 @@ static TUint64 Hz;
 static inline TUint64 Tsc() { TUint32 a, d; __asm__ __volatile__("lfence; rdtsc" : "=a"(a), "=d"(d)); return a | (TUint64)d << 32; }
 static void Result(const char* aText, TUint64 aTicks, TInt aCount, const char* aNote)
 	{
-	RDebug::Printf("[ptime] %s %d ns%s", aText, (TInt)(aTicks * 1000000000ull / Hz / aCount), aNote);
+	RDebug::Printf("[ptime] %s: %d cycles, %d ns%s", aText, (TInt)(aTicks / aCount), (TInt)(aTicks * 1000000000ull / Hz / aCount), aNote);
 	}
 
 class CNullSession : public CSession2
@@ -136,17 +136,27 @@ public:
 	};
 static TInt PingThread(TAny*) { Pin(); for (;;) { Ping.Wait(); Pong.Signal(); } }
 
+// Ends a thread and waits until it is gone: its name and its server's name are free then
+static void End(RThread& aThread)
+	{
+	TRequestStatus s;
+	aThread.Logon(s);
+	aThread.Kill(0);
+	User::WaitForRequest(s);
+	aThread.Close();
+	}
+
 static void Times(const char* aNote)
 	{
 	const TInt N = 100000;
-	TUint64 best[6] = { ~0ull, ~0ull, ~0ull, ~0ull, ~0ull, ~0ull };
+	TUint64 best[7] = { ~0ull, ~0ull, ~0ull, ~0ull, ~0ull, ~0ull, ~0ull };
 	RThread me, t, p;
 	Pin();
 	Ready.CreateLocal(0); Ping.CreateLocal(0); Pong.CreateLocal(0);
-	t.Create(_L("server"), ServerThread, 0x4000, 0x1000, 0x100000, NULL);
+	t.Create(KNullDesC, ServerThread, 0x4000, 0x1000, 0x100000, NULL);
 	t.Resume();
 	Ready.Wait();
-	p.Create(_L("ping"), PingThread, 0x4000, NULL, NULL);
+	p.Create(KNullDesC, PingThread, 0x4000, NULL, NULL);
 	p.Resume();
 	RNull n;
 	TInt r = n.Open();
@@ -170,7 +180,16 @@ static void Times(const char* aNote)
 		for (TInt i = 0; i < N / 10; ++i) { Ping.Signal(); Pong.Wait(); }
 		y = Tsc(); best[4] = Min(best[4], y - x); x = Tsc();
 		for (TInt i = 0; i < 1000; ++i) { c.Commit(0, 0x10000); c.Decommit(0, 0x10000); }
-		y = Tsc(); best[5] = Min(best[5], y - x);
+		y = Tsc(); best[5] = Min(best[5], y - x); x = Tsc();
+		for (TInt i = 0; i < 20; ++i)
+			{
+			RProcess q;
+			if (q.Create(_L("estart.exe"), _L("end")) != KErrNone)
+				{ RDebug::Printf("[ptime] no process"); break; }
+			TRequestStatus s;
+			q.Logon(s); q.Resume(); User::WaitForRequest(s); q.Close();
+			}
+		y = Tsc(); best[6] = Min(best[6], y - x);
 		}
 	Result("fast kernel call", best[0], N, aNote);
 	Result("slow kernel call", best[1], N, aNote);
@@ -178,14 +197,17 @@ static void Times(const char* aNote)
 	Result("the same with 4 KB read", best[3], N / 10, aNote);
 	Result("two thread switches", best[4], N / 10, aNote);
 	Result("64 KB of memory taken and given back", best[5], 1000, aNote);
+	Result("a program started and ended", best[6], 20, aNote);
 	c.Close(); n.Close();
-	t.Kill(0); p.Kill(0); t.Close(); p.Close();
+	End(t); End(p);
 	Ready.Close(); Ping.Close(); Pong.Close();
 	Dev.Control(EProtectPin, (TAny*)-1);
 	}
 
 TInt E32Main()
 	{
+	if (User::CommandLineLength())			// (a copy of itself, to measure the start of a program)
+		return 0;
 	RDebug::Printf("[ptest] program started at %d ms, free RAM %d KB", User::NTickCount(), (TInt)(({ TInt f = 0; HAL::Get(HALData::EMemoryRAMFree, f); f; }) >> 10));
 	TInt r = User::LoadLogicalDevice(_L("protecttest.ldd"));
 	if (r == KErrNone || r == KErrAlreadyExists)
@@ -203,10 +225,10 @@ TInt E32Main()
 		{
 		// the same processor state twice, then with the bits the other way round: the cost of the bits alone
 		Times("");
-		const TUint64 cr4 = g.iCr4 & ((1u << 20) | (1u << 11));
+		const TUint64 cr4 = g.iCr4 & ((1u << 21) | (1u << 20) | (1u << 11));
 		Dev.Control(EProtectSetCr0Wp, (TAny*)0);
 		Dev.Control(EProtectSetCr4, (TAny*)0, (TAny*)cr4);
-		Times(" (write protection, SMEP and UMIP off)");
+		Times(" (write protection, SMEP, SMAP and UMIP off)");
 		if (g.iCr0 & (1u << 16)) Dev.Control(EProtectSetCr0Wp, (TAny*)1);
 		Dev.Control(EProtectSetCr4, (TAny*)cr4, (TAny*)0);
 		Times(" (again)");

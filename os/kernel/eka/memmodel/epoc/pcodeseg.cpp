@@ -88,6 +88,7 @@ void DEpocCodeSeg::Info(TCodeSegCreateInfo& aInfo)
 	if (iXIP)
 		{
 		const TRomImageHeader& rih=RomInfo();
+		UNLOCK_USER_MEMORY();			// (the ROM is user memory)
 		aInfo.iCodeSize=rih.iCodeSize;
 		aInfo.iTextSize=rih.iTextSize;
 		aInfo.iDataSize=rih.iDataSize;
@@ -100,6 +101,7 @@ void DEpocCodeSeg::Info(TCodeSegCreateInfo& aInfo)
 		aInfo.iDataLoadAddress=rih.iDataAddress;
 		aInfo.iDataRunAddress=rih.iDataBssLinearBase;
 		aInfo.iExceptionDescriptor = rih.iExceptionDescriptor;
+		LOCK_USER_MEMORY();
 		}
 	else
 		{
@@ -235,6 +237,7 @@ TInt DEpocCodeSeg::DoCreate(TCodeSegCreateInfo& aInfo, DProcess* aProcess)
 				}
 			}
 
+		UNLOCK_USER_MEMORY();			// (the ROM is user memory)
 		iMark |= (rih.iFlags & KRomImageDataFlags);
 		iMark |= EMarkRecursiveFlagsValid;
 		__KTRACE_OPT(KDLL,Kern::Printf("ROM Code Seg: mark %08x attr=%02x",iMark,iAttr));
@@ -249,6 +252,7 @@ TInt DEpocCodeSeg::DoCreate(TCodeSegCreateInfo& aInfo, DProcess* aProcess)
 			K::Fault(K::EProcessDataAddressInvalid);
 		aInfo.iDataRunAddress=rih.iDataBssLinearBase;
 		aInfo.iExceptionDescriptor = rih.iExceptionDescriptor;
+		LOCK_USER_MEMORY();
 		r=DoCreateXIP(aProcess);
 		return r;
 		}
@@ -334,10 +338,12 @@ void DEpocCodeSeg::InitData()
 	if (iXIP)
 		{
 		const TRomImageHeader& rih=RomInfo();
+		UNLOCK_USER_MEMORY();			// (the ROM is user memory)
 		bss_size=rih.iBssSize;
 		data_size=rih.iDataSize;
 		data_run_ptr=(TUint8*)rih.iDataBssLinearBase;
 		data_load_ptr=(const TUint8*)rih.iDataAddress;
+		LOCK_USER_MEMORY();
 		}
 	else
 		{

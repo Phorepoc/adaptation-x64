@@ -75,6 +75,7 @@ DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D_
 [ -z "${CRASH_RESTART:-}" ] || DEFS="$DEFS -DXK_CRASH_RESTART=$CRASH_RESTART"
 [ -z "${KHEAP_MIN:-}" ] || DEFS="$DEFS -DXK_KHEAP_MIN=$KHEAP_MIN"
 [ "${USB_HOST:-0}" != 1 ] || DEFS="$DEFS -DXK_USB_HOST=1"
+[ -z "${SMAP_AUDIT:-}" ] || DEFS="$DEFS -DXK_SMAP_AUDIT"
 [ -z "${KPROTECT:-}" ] || DEFS="$DEFS -DXK_PROTECT=$KPROTECT"
 [ -z "${KHEAP_MAX:-}" ] || DEFS="$DEFS -DXK_KHEAP_MAX=$KHEAP_MAX"
 MM="-I $X64/mm -I $EKA/include/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible -I $EKA/memmodel/epoc/flexible/mmu \

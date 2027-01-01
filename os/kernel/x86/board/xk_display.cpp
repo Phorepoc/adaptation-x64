@@ -28,7 +28,17 @@ static const TPhysAddr KVgaWindowPhys = 0xA0000;
 static const TInt KVgaWindowSize = 0x20000;
 
 static DPlatChunkHw* TheVgaChunk;
-static DPlatChunkHw* TheFbChunk;
+static DPlatChunkHw* TheFbChunk;			// for programs: what the HAL hands out without a shadow screen
+static TUint32* TheFbMem;					// the same memory for the kernel
+
+// A second view of display memory, for the kernel alone: the kernel does not use addresses that belong to programs (CR4.SMAP, x64_useraccess.h)
+static TInt KernelView(TUint32*& aView, TPhysAddr aPhys, TInt aSize, TUint aCacheAttr)
+	{
+	DPlatChunkHw* c;
+	const TInt r = DPlatChunkHw::New(c, aPhys, aSize, EMapAttrSupRw | aCacheAttr);
+	aView = r == KErrNone ? (TUint32*)c->LinearAddress() : NULL;
+	return r;
+	}
 struct SFb { TUint32 iPhys, iPitch, iWidth, iHeight, iBpp, iRgb; };
 static SFb TheFb;
 static TInt TheMode;
@@ -127,7 +137,7 @@ static TInt TheScreenOffset;				// bytes from the framebuffer base to the screen
 #if XK_VSCREENS
 // iDx0..iDy1: what changed since the last EDisplayHalPhoreDamage (screen pixels, x1/y1 exclusive; x0 > x1 = nothing), iGen counts
 // the passes that found a change -- the damage a compositor-side publisher reads (multi-window stage 2)
-struct SVScreen { DPlatChunkHw* iChunk; TUint32* iPx; TUint32* iMirror; TInt iOx, iOy; TInt iDx0, iDy0, iDx1, iDy1; TUint iGen;
+struct SVScreen { DPlatChunkHw* iChunk; /* for programs */ TUint32* iPx; /* the same for the kernel */ TUint32* iMirror; TInt iOx, iOy; TInt iDx0, iDy0, iDx1, iDy1; TUint iGen;
 	TInt iUy0, iUy1;					// rows pushed by EDisplayHalPhoreUpdate since the last pass (iUy0 >= iUy1 = none)
 	TBool iNoTile, iRepaint;			// the tile is off (a compositor shows the screen) / copy every row once (the tile came back)
 	DThread* iWaiter; TRequestStatus* iWaitStatus; TUint iWaitSeen; };	// EDisplayHalPhoreDamageNotify (one waiter per screen)
@@ -316,7 +326,7 @@ static void VModeInfo(TInt aN, TVideoInfoV01& a)
 	a.iSizeInPixels.iWidth = X64ScreenW;
 	a.iSizeInPixels.iHeight = X64ScreenH;
 	a.iBitsPerPixel = 32;
-	a.iVideoAddress = (TLinAddr)TheVScreens[aN].iPx;
+	a.iVideoAddress = TheVScreens[aN].iChunk->LinearAddress();
 	a.iOffsetBetweenLines = X64ScreenW * 4;
 	a.iSizeInTwips.iWidth = a.iSizeInPixels.iWidth * 48 / 7;
 	a.iSizeInTwips.iHeight = a.iSizeInPixels.iHeight * 48 / 7;
@@ -333,7 +343,7 @@ static TInt VScreenHal(TAny* aPtr, TInt aFunction, TAny* a1, TAny* a2)
 		v().iWindowHandleValid = EFalse;
 		v().iWindowHandle = NULL;
 		v().iScreenAddressValid = ETrue;
-		v().iScreenAddress = TheVScreens[n].iPx;
+		v().iScreenAddress = (TAny*)TheVScreens[n].iChunk->LinearAddress();
 		v().iScreenSize.iWidth = X64ScreenW;
 		v().iScreenSize.iHeight = X64ScreenH;
 		Kern::InfoCopy(*(TDes8*)a1, v);
@@ -514,7 +524,7 @@ static const TInt KFlushMs = 20;
 static const TInt KFlushIdleMs = 100, KFlushIdleAfter = 50;
 static TInt TheStillPasses;
 static DPlatChunkHw* TheScreenChunk;		// user-RW, cached: what the HAL hands out in shadow mode
-static TUint32* TheScreen;
+static TUint32* TheScreen;					// the same pages for the kernel
 static TPhysAddr TheScreenPhys;				// the shadow's pages (EDisplayHalGetDisplayMemoryHandle commits a chunk over them)
 static TInt TheScreenBytes;
 static TInt TheBaseW, TheBaseH;				// the configured screen (EDisplayHalPhoreSize)
@@ -766,7 +776,7 @@ void X64DisplayFlushNow()
 static void FlushDfcFn(TAny*)
 	{
 	const TUint32 rowsBefore = TheFlushedRows;
-	volatile TUint32* fb = (volatile TUint32*)TheFbChunk->LinearAddress();
+	volatile TUint32* fb = (volatile TUint32*)TheFbMem;
 	const TInt wpl = TheFb.iPitch / 4;							// framebuffer words per line
 	const TInt w = X64ScreenW, s = X64Scale;						// w = the shadow's line length
 	const TInt aw = X64ActiveW, ah = X64ActiveH;					// the part on the display
@@ -957,6 +967,8 @@ static TInt StartShadow()
 	TInt r = Epoc::AllocPhysicalRam(size, phys);
 	if (r == KErrNone)
 		r = DPlatChunkHw::New(TheScreenChunk, phys, size, EMapAttrUserRw | EMapAttrCachedMax);
+	if (r == KErrNone)
+		r = KernelView(TheScreen, phys, size, EMapAttrCachedMax);
 	if (r != KErrNone)
 		return r;
 	TheScreenPhys = phys;
@@ -965,13 +977,12 @@ static TInt StartShadow()
 	r = Kern::MutexCreate(TheMemMutex, KMemMutexName, KMutexOrdGeneral0);
 	if (r != KErrNone)
 		return r;
-	TheScreen = (TUint32*)TheScreenChunk->LinearAddress();
 	TheMirror = (TUint32*)Kern::Alloc(size);
 	if (!TheMirror)
 		return KErrNoMemory;
 	memclr(TheScreen, size);
 	memclr(TheMirror, size);
-	memclr((TAny*)TheFbChunk->LinearAddress(), TheFb.iPitch * TheFb.iHeight);	// the mirror's premise: fb == 0
+	memclr(TheFbMem, TheFb.iPitch * TheFb.iHeight);	// the mirror's premise: fb == 0
 	_LIT(KFlushQName, "DisplayFlush");
 	r = Kern::DfcQCreate(TheFlushQ, 26, &KFlushQName);
 	if (r != KErrNone)
@@ -1186,7 +1197,7 @@ static void ModeDfcFn(TAny*)
 	X64Scale = Max(1, Min(X64FbW / DispW(), X64FbH / DispH()));
 #endif
 	PlaceScreen();
-	memclr((TAny*)TheFbChunk->LinearAddress(), TheFb.iPitch * TheFb.iHeight);
+	memclr(TheFbMem, TheFb.iPitch * TheFb.iHeight);
 	MirrorStale();
 	TheDrawnX = TheDrawnY = -1;						// the cursor's saved background is gone too
 	Kern::Printf("[display] host resize: %dx%d asked -> framebuffer %dx%d, screen x%d at (%d,%d)",
@@ -1223,7 +1234,7 @@ static void RotDfcFn(TAny*)
 		}
 	X64Scale = Max(1, Min(X64FbW / DispW(), X64FbH / DispH()));
 	PlaceScreen();
-	memclr((TAny*)TheFbChunk->LinearAddress(), TheFb.iPitch * TheFb.iHeight);
+	memclr(TheFbMem, TheFb.iPitch * TheFb.iHeight);
 	MirrorStale();
 	TheDrawnX = TheDrawnY = -1;
 	MarkDirty(0, 0, TheFb.iWidth, TheFb.iHeight);
@@ -1273,7 +1284,7 @@ static void SizeDfcFn(TAny*)
 	X64ActiveW = Min(X64FbW, X64ScreenW);  X64ActiveH = Min(X64FbH, X64ScreenH);
 	PlaceScreen();
 	memclr(TheScreen, TheScreenBytes);
-	memclr((TAny*)TheFbChunk->LinearAddress(), TheFb.iPitch * TheFb.iHeight);
+	memclr(TheFbMem, TheFb.iPitch * TheFb.iHeight);
 	MirrorStale();
 	TheDrawnX = TheDrawnY = -1;
 	Kern::Printf("[display] screen %dx%d x%d at (%d,%d) of %dx%d -> %d", X64ScreenW, X64ScreenH, X64Scale, X64ScreenOx, X64ScreenOy, X64FbW, X64FbH, r);
@@ -1351,7 +1362,10 @@ void X64StartDisplay()
 		// The SVGA adapter exists in virtual machines only: its memory is the host's RAM, read by the host's processors, so it is
 		// mapped like RAM (as vmwgfx of Linux does). Any other framebuffer: write combining. Uncached, VirtualBox copied 14 MB/s
 		// and a full picture of 1280x720 took a tenth of a second.
-		r = DPlatChunkHw::New(TheFbChunk, TheFb.iPhys, size, EMapAttrUserRw | (TheSvga ? EMapAttrCachedMax : EMapAttrBufferedC));
+		const TUint cache = TheSvga ? EMapAttrCachedMax : EMapAttrBufferedC;
+		r = DPlatChunkHw::New(TheFbChunk, TheFb.iPhys, size, EMapAttrUserRw | cache);
+		if (r == KErrNone)
+			r = KernelView(TheFbMem, TheFb.iPhys, size, cache);
 		if (r != KErrNone)
 			TheFbChunk = NULL;
 		Kern::Printf("[display] framebuffer %dx%dx%d pitch %d @ %08x -> lin %08x (%d)",
@@ -1370,8 +1384,8 @@ void X64StartDisplay()
 		if (buf)
 			Bandwidth("RAM        ", (volatile TUint32*)buf, 256*1024, 16, ram);
 		Kern::Free(buf);
-		Bandwidth("framebuffer", (volatile TUint32*)TheFbChunk->LinearAddress(), 256*1024, 4, fb);
-		memclr((TAny*)TheFbChunk->LinearAddress(), 256*1024);
+		Bandwidth("framebuffer", (volatile TUint32*)TheFbMem, 256*1024, 4, fb);
+		memclr(TheFbMem, 256*1024);
 		// make_ekern.sh FBSHADOW=0|1 overrides the measurement (A/B testing); default -1 = decide.
 		// A scaled screen always has the shadow: the flusher is what scales.
 		if (X64Scale > 1 || XK_DYNRES || XK_VSCREENS || TheSvga || XK_FB_SHADOW == 1 || (XK_FB_SHADOW < 0 && (fb[0]*4 < ram[0] || fb[1]*4 < ram[1])))
@@ -1406,8 +1420,9 @@ void X64StartDisplay()
 			if (e == KErrNone)
 				e = DPlatChunkHw::New(v.iChunk, phys, vsize, EMapAttrUserRw | EMapAttrCachedMax);
 			if (e == KErrNone)
+				e = KernelView(v.iPx, phys, vsize, EMapAttrCachedMax);
+			if (e == KErrNone)
 				{
-				v.iPx = (TUint32*)v.iChunk->LinearAddress();
 				v.iMirror = (TUint32*)Kern::Alloc(vsize);
 				e = v.iMirror ? KErrNone : KErrNoMemory;
 				}
@@ -1420,7 +1435,7 @@ void X64StartDisplay()
 				e = Kern::AddHalEntry(EHalGroupDisplay, VScreenHal, (TAny*)i, i);
 				}
 			Kern::Printf("[display] virtual screen %d: %dx%d at %08x, tile at (%d,%d) -> %d", i, X64ScreenW, X64ScreenH,
-							(TUint32)(TLinAddr)v.iPx, v.iOx, v.iOy, e);
+							v.iChunk ? (TUint32)v.iChunk->LinearAddress() : 0, v.iOx, v.iOy, e);
 			if (e != KErrNone)
 				break;
 			}

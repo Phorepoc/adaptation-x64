@@ -35,7 +35,7 @@ class DUsbNetPdd;
 class DUsbNet : public DBase
 	{
 public:
-	DUsbNet() : iRxDfc(RxDfcFn, this, Kern::DfcQue0(), 1), iRetry(RetryFn, this) {}
+	DUsbNet(TDfcQue* aQ) : iQ(aQ), iRxDfc(RxDfcFn, this, aQ, 1), iRetry(RetryFn, this) {}
 	static void State(void* aSelf, int aPresent, int aLink, const unsigned char aMac[6]);
 	static void Rx(void* aSelf, const unsigned char* aFrame, unsigned int aLength);
 	static void Poll(void* aSelf);
@@ -43,6 +43,7 @@ public:
 	static void RetryFn(TAny* aSelf)	{ ((DUsbNet*)aSelf)->iRxDfc.Add(); }
 	TInt Send(const TDesC8& aFrame);
 public:
+	TDfcQue* iQ;											// the LDD's side runs on it
 	TFrameRing<256> iRx;									// more than a full TCP window
 	TFrameRing<64> iTx;
 	volatile TBool iPresent, iLink;
@@ -50,7 +51,7 @@ public:
 	DUsbNetPdd* iPdd;										// the open channel's PDD, or NULL
 	volatile TBool iStarted;								// the LDD has started it (frames go up)
 	TBool iRefused;
-	TUint32 iLost;
+	TUint32 iLost, iNotSent;
 	TDfc iRxDfc;
 	NTimer iRetry;
 	};
@@ -97,7 +98,7 @@ void DUsbNet::Poll(void* aSelf)
 		}
 	}
 
-// ---- the LDD's side (DfcQue0)
+// ---- the LDD's side (its own queue)
 
 TInt DUsbNet::Send(const TDesC8& aFrame)
 	{
@@ -105,9 +106,20 @@ TInt DUsbNet::Send(const TDesC8& aFrame)
 		return KErrArgument;
 	if (!iLink)
 		return KErrNotReady;
+	// The stack sends faster than USB takes the frames: it waits here, on a queue of this driver's own, instead of losing them. 20 ms is far
+	// more than 64 frames take; then the adapter has a problem of its own
 	TFrameRing<64>::SFrame* f = iTx.Free();
+	for (TInt i = 0; !f && iLink && i < 20; ++i)
+		{
+		NKern::Sleep(NKern::TimerTicks(1));
+		f = iTx.Free();
+		}
 	if (!f)
+		{
+		if (!(iNotSent++ & 0xFF))
+			Kern::Printf("[usbnet] frames not sent (send ring full): %d", iNotSent);
 		return KErrOverflow;
+		}
 	memcpy(f->iData, aFrame.Ptr(), aFrame.Length());
 	f->iLength = aFrame.Length();
 	iTx.Put();
@@ -163,7 +175,7 @@ public:
 		}
 	virtual TInt DisableIrqs()								{ return NKern::DisableAllInterrupts(); }
 	virtual void RestoreIrqs(TInt aLevel)					{ NKern::RestoreInterrupts(aLevel); }
-	virtual TDfcQue* DfcQ(TInt)								{ return Kern::DfcQue0(); }
+	virtual TDfcQue* DfcQ(TInt)								{ return TheUsbNet->iQ; }
 	};
 
 void DUsbNet::RxDfcFn(TAny* aSelf)
@@ -224,7 +236,10 @@ void X64StartUsbNet()										// before the USB host starts
 	{
 	static phe_usb_net_sink sink = { &DUsbNet::State, &DUsbNet::Rx, &DUsbNet::Poll, 0 };
 	NKern::ThreadEnterCS();
-	TheUsbNet = new DUsbNet;
+	TDynamicDfcQue* q = NULL;
+	_LIT(KName, "UsbNet");
+	if (Kern::DynamicDfcQCreate(q, 27, KName) == KErrNone)
+		TheUsbNet = new DUsbNet(q);
 	NKern::ThreadLeaveCS();
 	if (!TheUsbNet)
 		return;

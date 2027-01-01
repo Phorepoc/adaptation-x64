@@ -44,4 +44,8 @@ const TUint32 KX64EcBatteryOffset = 0xD00;
 const TUint32 KX64EcBatteryMagic  = 0x54544142u;		// "BATT"; anything else = none found
 struct SX64EcBattery { TUint32 iMagic; TUint8 iPower, iState, iVolts, iPercent; };
 
+// the ACPI general-purpose event blocks (FADT GPE0_BLK, GPE1_BLK), behind the battery: I/O port | length in bytes << 16, 0 = none
+const TUint32 KX64GpeOffset       = 0xD08;
+struct SX64Gpe { TUint32 iBlock[2]; };
+
 #endif

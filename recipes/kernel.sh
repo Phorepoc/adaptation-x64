@@ -24,7 +24,8 @@
 # the ROM bank beyond twice the files, BUILD_ID = the text the monitor's "ver" shows. Unset = the full kernel.
 # KPROTECT=0 = without the protection of the kernel's memory (os/kernel/x86/board/xk_protect.cpp), to compare.
 # KSPEED=0 = the processor keeps the clock rate the firmware asked for (os/kernel/x86/board/xk_speed.cpp), to compare.
-# KIDLE=0 = an idle processor only halts; KIDLE=n = it may use a deeper state that takes n microseconds at most to leave (xk_idle.cpp).
+# KIDLE=n = an idle processor may use a deeper state that takes n microseconds at most to leave (os/kernel/x86/board/xk_idle.cpp; 400 allows C8
+# on a Core m3-7Y30). Unset or 0 = it only halts.
 # EXPORTS_ONLY=1: stops after the kernel's export list ($KOUT/ekern.lp64.def, driver.env), which recipes/driver.sh builds drivers
 # that are files against; no ROM file list is needed for it.
 set -eu

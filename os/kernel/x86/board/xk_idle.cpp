@@ -15,7 +15,7 @@
 #include <kernel/kern_priv.h>
 
 #ifndef XK_IDLE_US
-#define XK_IDLE_US 400			// the longest wake-up that is accepted, microseconds; 0 = always HLT, to compare
+#define XK_IDLE_US 0			// the longest wake-up that is accepted, microseconds (recipes/kernel.sh KIDLE=); 0 = always HLT
 #endif
 
 extern TUint32 X64_TscPerMs;		// xk_irq.cpp

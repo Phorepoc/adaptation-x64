@@ -30,7 +30,7 @@ Opening the device needs the capability WriteDeviceData, as on arm64. A guest re
 
 What an exit costs, measured on a Core m3-7Y30 with the microcode of its firmware (reading, no predictor reset), CPUID, without and with the barriers: 2,090 and 23,300 cycles for a guest with one processor, 2,640 and 9,000 cycles for one with two.
 
-Known gaps: the microcode of many firmwares is older than these commands and Phorepoc does not load a newer one, so the predictors stay as the guest left them. The second thread of the core that runs a guest can fill the cache while the guest runs. A guest that is not trusted needs a processor without these faults.
+Known gaps: the microcode of many firmwares is older than these commands and Phorepoc does not load a newer one, so the predictors stay as the guest left them. The second thread of the core that runs a guest can fill the cache while the guest runs. Where the driver says at its start that the cache is emptied by reading and that the predictors are not reset, its guests have to be trusted: run only systems and programs there that would be trusted on the computer itself. The Core m3-7Y30 with the microcode of its firmware (62h) is such a computer. A guest that is not trusted needs a processor without these faults.
 
 ## Tests
 

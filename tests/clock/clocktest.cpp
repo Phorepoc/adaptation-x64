@@ -12,6 +12,9 @@
 #ifndef CLOCK_RESTART
 #define CLOCK_RESTART 1
 #endif
+#ifndef CLOCK_END_US
+#define CLOCK_END_US 1500000				// from the last line to the restart
+#endif
 static RClockTest Dev;
 
 static TClockSample Now(TBool aEdge)	{ TClockSample s; Dev.Control(EClockSample, &s, (TAny*)(TLinAddr)aEdge); return s; }
@@ -75,13 +78,19 @@ static void Speed(const char* aWhat, TInt aThreads, TInt aSeconds)
 	for (TInt i = 0; i < aThreads; ++i)
 		{ t[i].Create(KNullDesC, Busy, 0x2000, NULL, NULL); t[i].SetPriority(EPriorityLess); t[i].Resume(); }
 	User::After(500000);
+	static const TUint32 KSleep[] = { 0x3FC, 0x3FD, 0x3FE, 0x60D, 0x3F8, 0x3F9, 0x3FA, 0x630, 0x631, 0x632 };		// core C3, C6, C7; package C2, C3, C6 ... C10
+	TUint64 z[10], y[3];
+	for (TInt i = 0; i < 10; ++i) z[i] = Msr(KSleep[i]);
+	for (TInt i = 0; i < 3; ++i) y[i] = Msr(KSleep[i], 1);
 	TUint64 a[4], m[4];
 	for (TInt i = 0; i < 4; ++i) { a[i] = Msr(0xE8, i); m[i] = Msr(0xE7, i); }
-	const TUint32 e = (TUint32)Msr(0x611);
+	const TUint32 e = (TUint32)Msr(0x611), e1 = (TUint32)Msr(0x639), e2 = (TUint32)Msr(0x641);
 	const TClockSample s = Now(EFalse);
 	User::After(aSeconds * 1000000);
 	const TClockSample u = Now(EFalse);
-	const TUint32 f = (TUint32)Msr(0x611);
+	const TUint32 f = (TUint32)Msr(0x611), coreE = (TUint32)Msr(0x639) - e1, gfxE = (TUint32)Msr(0x641) - e2;
+	for (TInt i = 0; i < 10; ++i) z[i] = (Msr(KSleep[i]) - z[i]) * 1000 / (u.iTsc - s.iTsc);
+	for (TInt i = 0; i < 3; ++i) y[i] = (Msr(KSleep[i], 1) - y[i]) * 1000 / (u.iTsc - s.iTsc);
 	TInt mhz[4], awake[4];
 	const TInt base = (TInt)((Msr(0xCE) >> 8) & 0xFF) * 100;
 	for (TInt i = 0; i < 4; ++i)
@@ -96,7 +105,10 @@ static void Speed(const char* aWhat, TInt aThreads, TInt aSeconds)
 	const TInt tj = (TInt)(Msr(0x1A2) >> 16) & 0xFF, temp = tj - ((TInt)(Msr(0x1B1) >> 16) & 0x7F);
 	RDebug::Printf("[speed] %s: %d %d %d %d MHz while awake, package %d mW, %d C, status %08x, limit reasons %08x", aWhat, mhz[0], mhz[1], mhz[2], mhz[3], mw, temp,
 		(TUint32)Msr(0x198), (TUint32)Msr(0x64F));
+	RDebug::Printf("[speed] %s: of it the cores %d mW, graphics %d mW", aWhat, (TInt)(((TUint64)coreE * 1000000 >> unit) * 1000 / (tscUs ? tscUs : 1)), (TInt)(((TUint64)gfxE * 1000000 >> unit) * 1000 / (tscUs ? tscUs : 1)));
 	RDebug::Printf("[speed] %s: awake %d %d %d %d of 10000", aWhat, awake[0], awake[1], awake[2], awake[3]);
+	RDebug::Printf("[speed] %s: of 1000: core 0 in C3 %d, C6 %d, C7 %d, core 1 %d %d %d; package in C2 %d, C3 %d, C6 %d, C7 %d, C8 %d, C9 %d, C10 %d", aWhat, (TInt)z[0], (TInt)z[1], (TInt)z[2], (TInt)y[0], (TInt)y[1], (TInt)y[2],
+		(TInt)z[3], (TInt)z[4], (TInt)z[5], (TInt)z[6], (TInt)z[7], (TInt)z[8], (TInt)z[9]);
 	Stop = ETrue;
 	for (TInt i = 0; i < aThreads; ++i) { TRequestStatus q; t[i].Logon(q); User::WaitForRequest(q); t[i].Close(); }
 	}
@@ -121,6 +133,53 @@ static void Speeds(const char* aHow)
 	Speed("four busy", 4, 5);
 	Speed("four busy, later", 4, 25);		// (the power limits average over up to 28 s)
 	User::After(4000000);					// cool down
+	}
+
+// ---- how long a wake-up takes: this thread on processor 1 wakes one on processor 2 after a pause
+static RSemaphore Go, Done;
+static volatile TUint64 WokenAt;
+static TInt Sleeper(TAny*) { Dev.Control(EClockPin, (TAny*)2); Done.Signal(); for (;;) { Go.Wait(); WokenAt = Tsc(); Done.Signal(); } }
+static void Sort(TInt* a, TInt n) { for (TInt i = 1; i < n; ++i) for (TInt j = i; j > 0 && a[j] < a[j - 1]; --j) { const TInt t = a[j]; a[j] = a[j - 1]; a[j - 1] = t; } }
+static void WakeUps(TInt aPerMs)
+	{
+	const TInt N = 200;
+	static TInt us[N];
+	static const TInt K[] = { 0, 1, 2, 5, 20, 100 };
+	Go.CreateLocal(0); Done.CreateLocal(0);
+	RThread t;
+	t.Create(KNullDesC, Sleeper, 0x2000, NULL, NULL);
+	t.Resume();
+	Done.Wait();
+	Dev.Control(EClockPin, (TAny*)1);
+	for (TInt k = 0; k < (TInt)(sizeof(K) / sizeof(K[0])); ++k)
+		{
+		const TInt n = K[k] >= 100 ? 40 : N;
+		for (TInt i = 0; i < n; ++i)
+			{
+			if (K[k]) User::AfterHighRes(K[k] * 1000);
+			const TUint64 t0 = Tsc();
+			Go.Signal();
+			Done.Wait();
+			us[i] = (TInt)((WokenAt - t0) * 10000 / aPerMs);
+			}
+		Sort(us, n);
+		RDebug::Printf("[wake] another processor after %d ms of rest: %d.%d us in the middle, %d.%d in 9 of 10, %d.%d at most", K[k], us[n / 2] / 10, us[n / 2] % 10,
+			us[n * 9 / 10] / 10, us[n * 9 / 10] % 10, us[n - 1] / 10, us[n - 1] % 10);
+		}
+	for (TInt k = 1; k < (TInt)(sizeof(K) / sizeof(K[0])); ++k)
+		{
+		const TInt n = K[k] >= 100 ? 40 : N;
+		for (TInt i = 0; i < n; ++i)
+			{
+			const TUint64 t0 = Tsc();
+			User::AfterHighRes(K[k] * 1000);
+			us[i] = (TInt)((Tsc() - t0) * 1000 / aPerMs);
+			}
+		Sort(us, n);
+		RDebug::Printf("[wake] a wait of %d ms took %d us at least, %d in the middle, %d in 9 of 10, %d at most", K[k], us[0], us[n / 2], us[n * 9 / 10], us[n - 1]);
+		}
+	t.Kill(0); t.Close(); Go.Close(); Done.Close();
+	Dev.Control(EClockPin, (TAny*)-1);
 	}
 
 static void Registers()
@@ -157,6 +216,7 @@ TInt E32Main()
 	const TUint pm = (a.iPm - first.iPm) & a.iPmMask;
 	const TInt perMs = pm ? (TInt)((a.iTsc - first.iTsc) * 3580 / pm) : 1608000;
 	for (TInt i = 0; i < 4; ++i) Steps(i, perMs);
+	WakeUps(perMs);
 	const TClockSample begin = Now(ETrue);
 	a = begin;
 	for (TInt i = 0; i < 20; ++i) User::After(1000000);
@@ -196,7 +256,7 @@ TInt E32Main()
 	RDebug::Printf("[clock] once more, %d ms after the start", User::NTickCount());
 	for (TInt i = 0; i < 2; ++i) Steps(i, perMs);
 	RDebug::Printf("[clock] DONE");
-	User::After(1500000);
+	User::After(CLOCK_END_US);
 	if (CLOCK_RESTART) Dev.Control(EClockRestart);
 	User::WaitForAnyRequest();
 	return 0;

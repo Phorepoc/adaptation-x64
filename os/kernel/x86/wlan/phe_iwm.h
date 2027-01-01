@@ -36,8 +36,8 @@ struct phe_iwm_status {
 	char fw[32];			/* the firmware's version */
 	uint32_t hw_rev;
 	uint8_t mac[6];
-	int ok, major, minor;		/* the last "alive" message: status good; the firmware's own numbers, 0 if the message has none */
-	uint64_t alive_us;		/* from the start of the load to the message */
+	int ok;				/* the last "alive" message said that all is well */
+	uint64_t probe_us;		/* what phe_iwm_probe() took */
 	int band5, ht, vht, tx_ant, rx_ant;
 	int scanning, scans, running;
 	unsigned int interrupts, rx_frames, no_buffer, mem_used, mem_size;

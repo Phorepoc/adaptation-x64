@@ -89,7 +89,7 @@ phe_iwm_attach(uint32_t aId, volatile void *aRegs, size_t aSize)
 	return gHook != NULL ? 0 : ENXIO;
 }
 
-static uint64_t gAliveUs;
+static uint64_t gProbeUs;
 
 /* The first message of a load is still in the first receive buffer, also after the chip was stopped */
 static int
@@ -116,11 +116,11 @@ phe_iwm_probe(void)
 	if (gSc == NULL || gDead)
 		return ENXIO;
 	err = iwm_preinit(gSc);
-	gAliveUs = phe_iwm_time_us() - t0;
+	gProbeUs = phe_iwm_time_us() - t0;
 	n = alive_message(&a);
 	if (n > 0)
-		printf("iwm0: the firmware's message: status 0x%x, flags 0x%x, ucode %u.%u, type %u/%u, %d bytes; start, settings and stop took %llu ms\n",
-		    le16toh(a.status), le16toh(a.flags), a.ucode_major, a.ucode_minor, a.ver_type, a.ver_subtype, n, (unsigned long long)gAliveUs / 1000);
+		printf("iwm0: the firmware's message: status 0x%x, flags 0x%x, %d bytes; start, settings and stop took %llu ms\n", le16toh(a.status),
+		    le16toh(a.flags), n, (unsigned long long)gProbeUs / 1000);
 	else
 		printf("iwm0: no message from the firmware\n");
 	return err;
@@ -175,8 +175,6 @@ phe_iwm_down(void)
 void
 phe_iwm_status(struct phe_iwm_status *s)
 {
-	struct iwm_alive_resp_v1 a;
-
 	memset(s, 0, sizeof(*s));
 	phe_iwm_mem(&s->mem_used, &s->mem_size);
 	s->interrupts = phe_iwm_intr_count;
@@ -188,11 +186,7 @@ phe_iwm_status(struct phe_iwm_status *s)
 	s->hw_rev = gSc->sc_hw_rev;
 	memcpy(s->mac, gSc->sc_nvm.hw_addr, sizeof(s->mac));
 	s->ok = gSc->sc_uc.uc_ok;
-	if (alive_message(&a) > 0) {
-		s->major = a.ucode_major;
-		s->minor = a.ucode_minor;
-	}
-	s->alive_us = gAliveUs;
+	s->probe_us = gProbeUs;
 	s->band5 = !!gSc->sc_nvm.sku_cap_band_52GHz_enable;
 	s->ht = !!gSc->sc_nvm.sku_cap_11n_enable;
 	s->vht = !!gSc->sc_nvm.sku_cap_11ac_enable;

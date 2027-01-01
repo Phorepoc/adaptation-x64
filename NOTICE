@@ -11,3 +11,5 @@ their own copyright and licence, as their headers say.
 Some files carry their own SPDX licence instead: the i915 GPU headers (os/kernel/x86/board/xk_i915_*.h, ri915channel.h) are MIT
 (LICENSES/MIT.txt); the PC board drivers marked Apache-2.0 in their headers (os/kernel/x86/board) are Apache License 2.0
 (LICENSES/Apache-2.0.txt).
+The Intel WiFi driver in os/third_party/openbsd-iwm is from OpenBSD (ISC and BSD licences, as each file says; its README names the revisions);
+os/kernel/x86/wlan/phe_iwm_ie.c holds functions of OpenBSD under the licence in its header.

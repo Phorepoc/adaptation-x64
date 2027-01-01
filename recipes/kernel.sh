@@ -17,6 +17,7 @@
 # kernel-lp64 checkout (default: beside the pdk). Input: $PHOREPOC_BUILD/rom/romfiles64.bin. Output: $KOUT/ekern.
 # Settings: SCREEN=WxH (default 360x640), SCALE=n (default 2), TRACE=<hex>, CPUS is the VM's.
 # USB_HOST=1: USB keyboards, mice, gamepads and RTL8152/8153 network adapters (needs the pheusb repository, PHEUSB = its checkout).
+# WLAN=1: an Intel WiFi chip of the 7000 and 8000 families (os/kernel/x86/wlan), with the firmware file in the ROM; WLAN=scan also scans once, a test.
 # CRASH_RESTART=N (with TIER): N seconds after the report of a kernel crash the machine restarts; 0 or unset = it stops there.
 # TIER=kernel|files|network: a headless kernel -- no display, input, sound, camera or graphics driver -- for the ROM of
 # that tier: kernel = serial port, clock, power; files = + the local media stack (ATA, AHCI, the RAM drive); network = +
@@ -78,6 +79,8 @@ DEFS="-D__CPU_X86 -D__GCC32__ -D__EPOC32__ -D__SYMBIAN32__ -D__KERNEL_MODE__ -D_
 [ -z "${CRASH_RESTART:-}" ] || DEFS="$DEFS -DXK_CRASH_RESTART=$CRASH_RESTART"
 [ -z "${KHEAP_MIN:-}" ] || DEFS="$DEFS -DXK_KHEAP_MIN=$KHEAP_MIN"
 [ "${USB_HOST:-0}" != 1 ] || DEFS="$DEFS -DXK_USB_HOST=1"
+[ "${WLAN:-0}" = 0 ] || DEFS="$DEFS -DXK_WLAN=1"
+[ "${WLAN:-0}" != scan ] || DEFS="$DEFS -DXK_IWM_SCAN=1"
 [ -z "${SMAP_AUDIT:-}" ] || DEFS="$DEFS -DXK_SMAP_AUDIT"
 [ -z "${KPROTECT:-}" ] || DEFS="$DEFS -DXK_PROTECT=$KPROTECT"
 [ -z "${KSPEED:-}" ] || DEFS="$DEFS -DXK_SPEED=$KSPEED"
@@ -223,6 +226,10 @@ cc "$OBJ/b" "$CAMI $MED" "$BRD/xk_camerasc.cpp"
 cc "$OBJ/b" "-DXK_LP64_MEDIA=1 -DXK_LP64_DISPLAY=1 -DXK_LP64_POWER=1 -DXK_LP64_KEYBOARD=1 -DXK_LP64_SOUND=1 -DXK_LP64_NET=1 -DXK_LP64_SGRESOURCE=1" "$X64/xk_lp64.cpp"
 cc "$OBJ/b" "$SD -DXK_TOUCH_ROTATE=${TOUCH_ROTATE:-0}" "$BRD/xk_i2ctouch.cpp"
 cc "$OBJ/b" "" "$BRD/xk_acpiec.cpp"
+if [ "${WLAN:-0}" != 0 ]; then
+  bash "$X86/wlan/build_iwm.sh" "$OBJ/iwm" > "$OBJ/iwm.log" 2>&1 || { tail -20 "$OBJ/iwm.log"; exit 1; }
+  cp "$OBJ/iwm/iwm_bsd.o" "$OBJ/b/"; cc "$OBJ/b" "-I $X86/wlan" "$X86/wlan/phe_iwm_ekern.cpp"
+fi
 # USB_HOST=1: USB keyboards, mice and gamepads: the FreeBSD USB stack with its xHCI driver from pheusb (PHEUSB = its checkout,
 # default: beside this repository), its kernel side and its HID client; no USB logical devices.
 if [ "${USB_HOST:-0}" = 1 ]; then

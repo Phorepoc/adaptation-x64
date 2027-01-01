@@ -510,6 +510,9 @@ void X64StartDisplay();				// xk_display.cpp: EHalGroupDisplay, VGA text
 void X64StartKeyboard();			// xk_keyboard.cpp: i8042 -> Kern::AddEvent
 void X64StartI2cTouch();			// xk_i2ctouch.cpp: a Goodix touch screen on the LPSS I2C (real PCs; quiet without one)
 void X64StartAcpiEc();				// xk_acpiec.cpp: the ACPI embedded controller (battery / AC through its RAM)
+#ifdef XK_WLAN
+void X64StartWlan();					// wlan/phe_iwm_ekern.cpp: an Intel WiFi chip (WLAN=1)
+#endif
 #ifdef XK_USB_HOST
 void X64StartUsbHost();
 void X64StartUsbNet();				// xk_usbnet.cpp: a USB Ethernet adapter as the network card
@@ -595,6 +598,9 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 #ifdef XK_USB_HOST
 	X64StartUsbNet();					// its adapters' client, before it finds them
 	X64StartUsbHost();					// xk_usbhost.cpp: pheusb on the xHCI controller + USB keyboards / pointers (USB_HOST=1)
+#endif
+#ifdef XK_WLAN
+	X64StartWlan();
 #endif
 	X64StartNetwork();					// the e1000 NIC + the Ethernet LDD
 	X64StartSound();					// AC'97 audio (its LDD/PDD load by file name, like the NIC's)

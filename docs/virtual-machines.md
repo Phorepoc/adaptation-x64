@@ -1,6 +1,6 @@
 # Virtual machines on PCs
 
-A PC with an Intel processor can run another operating system beside Phorepoc. The design, the interface and the monitor program are the ones of the arm64 kernel (adaptation-arm64, `docs/virtual-machines.md`); this document names what is different here. Linux for x86-64 runs on a Core m3-7Y30 notebook: several machines at once, more than one processor each, disks, network, console.
+A PC with an Intel processor can run another operating system beside Phorepoc. The design, the interface and the monitor program are the ones of the arm64 kernel; this document names what is different here. Linux for x86-64 runs on a Core m3-7Y30: several machines at once, more than one processor each, disks, network, console.
 
 ## What the processor must have
 

@@ -108,7 +108,11 @@ static void PmTmrLook()					// once: is there an ACPI PM timer
 // under VirtualBox, the counter itself lags: the clock of a busy system lost 2.3 % (1.4 s a minute, 2026-12-27). Every KPmSyncTicks
 // ticks what the PM timer says is compared with the ticks run since the last time, sleeps included: missing ones run now, too many are
 // taken off again, every second tick (the clock goes at half speed for that long, it does not stand).
+// Ticks that come late say that some are missing: a processor with its interrupts off, or a virtual one that the host does not run, gets one
+// interrupt for all of them. Then the comparison comes at once. Waiting for the next 128 ticks left the clock behind for that long, and it
+// made up for it in the middle of something else, which then seemed to take longer than it did.
 const TUint32 KPmSyncTicks = 128;
+const TInt KPmSyncMaxRun = 1000;		// ticks made up for at once; the rest comes with the next comparison
 const TInt KPmSyncMaxSkip = 2000;		// ... with a 32-bit timer; a 24-bit one wraps after 4.7 s, so in a longer stall it says too little:
 const TInt KPmSyncMaxSkip24 = 100;		// more ticks too many than this = start again from here
 static TBool PmSyncOn;
@@ -172,9 +176,9 @@ static void SystemTick(TSubScheduler& aSS)
 		aSS.iRescheduleNeededFlag = TRUE;	// timeslice used up: round-robin at this priority
 	}
 
-static void PmSync(TSubScheduler& aSS)	// cpu 0, in its timer interrupt
+static void PmSync(TSubScheduler& aSS, TBool aLate)	// cpu 0, in its timer interrupt; aLate = the tick before this one is long ago
 	{
-	if (!TimerQReady || (PmSyncOn && PmSyncTicks < KPmSyncTicks))
+	if (!TimerQReady || (PmSyncOn && PmSyncTicks < KPmSyncTicks && !aLate))
 		return;
 	PmTmrLook();
 	if (!PmTmrPort)
@@ -189,8 +193,12 @@ static void PmSync(TSubScheduler& aSS)	// cpu 0, in its timer interrupt
 	const TInt missing = (TInt)(due - PmSyncTicks) - PmSyncSkip;
 	PmSyncSkip = 0;
 	if (missing > 0)
-		for (TInt i = 0; i < missing && i < 1000; ++i)
+		{
+		const TInt run = Min(missing, KPmSyncMaxRun);
+		for (TInt i = 0; i < run; ++i)
 			SystemTick(aSS);
+		PmSyncAcc += (TUint64)(missing - run) * KPmHz;
+		}
 	else if (missing >= -(PmTmrMask == 0xFFFFFFFFu ? KPmSyncMaxSkip : KPmSyncMaxSkip24))
 		PmSyncSkip = -missing;
 	PmSyncTicks = 0;
@@ -538,12 +546,13 @@ extern "C" void X64_Trap(SX64TrapFrame* aFrame)
 			{ SwallowTimerIrq = EFalse; caughtUp = ETrue; }
 		if (!caughtUp)						// (the one-shot's expiry is counted by the catch-up)
 			{
+			const TBool late = ss.iCpuNum == 0 && Tick0Tsc && X64_TscPerMs && Rdtsc() - Tick0Tsc > 2ull * X64_TscPerMs;
 			if (ss.iCpuNum == 0 && PmSyncSkip && (PmSyncTicks & 1))
 				{ --PmSyncSkip; ++PmSyncTicks; Tick0Tsc = Rdtsc(); }
 			else
 				SystemTick(ss);
 			if (ss.iCpuNum == 0)
-				PmSync(ss);
+				PmSync(ss, late);
 			}
 		}
 	else if (vec == RESCHED_IPI_VECTOR)

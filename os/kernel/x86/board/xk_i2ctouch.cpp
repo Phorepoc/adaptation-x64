@@ -42,7 +42,7 @@ static TInt I2cXfer(void* aCtx, TUint8 aAddr, const TUint8* aW, TInt aWlen, TUin
 class DI2cTouch
 	{
 public:
-	DI2cTouch() : iTimer(&TimerCb, this), iDfc(&PollDfc, this, 1), iDown(EFalse), iQuietMs(KIdleAfterMs) {}
+	DI2cTouch() : iTimer(&TimerCb, this), iDfc(&PollDfc, this, 1), iDown(EFalse), iQuietMs(KIdleAfterMs), iFailed(0), iSayAt(1) {}
 	DwI2c::TDwRegs iRegs;
 	Gt9xx::TDevice iDev;
 	NTimer iTimer;
@@ -51,6 +51,7 @@ public:
 	TInt iX, iY;								// where the finger was last
 	TInt iW, iH;
 	TInt iQuietMs;							// since the last touch
+	TUint32 iFailed, iSayAt;				// polls without an answer; the count at which the next line is written
 	static void TimerCb(TAny* aSelf) { ((DI2cTouch*)aSelf)->iDfc.Add(); }
 	static void PollDfc(TAny* aSelf) { ((DI2cTouch*)aSelf)->Poll(); }
 	void Poll();
@@ -60,6 +61,11 @@ void DI2cTouch::Poll()
 	{
 	Gt9xx::TPoint p[1];
 	const TInt n = iDev.Poll(p, 1);
+	if (n == -2 && ++iFailed == iSayAt)			// the 1st, the 10th, the 100th ...: a chip that is silent for good does not fill the log
+		{
+		Kern::Printf("[i2ctouch] the touch chip did not answer, %d time(s) since the start", iFailed);
+		iSayAt = iSayAt < 1000000000 ? iSayAt * 10 : 0;
+		}
 	if (n >= 0)
 		{
 		TRawEvent e;

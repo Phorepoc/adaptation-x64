@@ -188,11 +188,19 @@ const TUint32 KInitStackSize	= 0x4000;	// 64-bit frames: 4x the IA-32 0x1000
 #ifndef XK_KHEAP_MIN				// the kernel heap at boot and its reserved size (recipes/kernel.sh KHEAP_MIN / KHEAP_MAX)
 #define XK_KHEAP_MIN 0x00100000
 #endif
-#ifndef XK_KHEAP_MAX
-#define XK_KHEAP_MAX 0x01000000
+#ifndef XK_KHEAP_MAX		// 0 = by the RAM of the machine
+#define XK_KHEAP_MAX 0
 #endif
 const TUint32 KHeapSizeMin		= XK_KHEAP_MIN;
-const TUint32 KHeapSizeMax		= XK_KHEAP_MAX;
+// How far the kernel heap may grow: a sixteenth of the RAM, from 16 to 256 MB. Only addresses are set aside for it. What a program
+// reserves is booked here in one bit for each page (200 GB take 6.5 MB), so a fixed size would limit large machines.
+static TUint32 KernelHeapMax(TUint64 aRam)
+	{
+	if (XK_KHEAP_MAX)
+		return XK_KHEAP_MAX;
+	const TUint64 m = (aRam >> 4) & ~(TUint64)0xFFFFF;
+	return m < 0x01000000 ? 0x01000000 : m > 0x10000000 ? 0x10000000 : (TUint32)m;
+	}
 
 // ---- PHOREPOC x64 LP64: the shared LP64 ROM builder (aboot.cpp BuildRomFiles + helpers), with the names it expects
 #include "p64loader.h"
@@ -567,6 +575,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	// PHOREPOC x64 LP64: the APICs and the root area live in the fixed low PD (below), not in the memory model
 
 	// ---- kernel .data/.bss + initial thread stack + initial heap, contiguous at iKernDataAddress.
+	const TUint32 heapMax = KernelHeapMax(ramTop-BankBase+extraBytes);
 	TUint32 heap = (TUint32)(((ramTop-BankBase+extraBytes)>>(KPageShift-1)) + 24*1024);		// ~2 bytes per RAM page + 24K
 	if (heap < KHeapSizeMin)
 		heap = KHeapSizeMin;
@@ -638,7 +647,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	rh.iUncompressedSize = romSize;
 	rh.iRomHeaderSize = sizeof(TRomHeader);
 	rh.iKernDataAddress = kernData;
-	rh.iKernelLimit = (kernData + svRounded + KInitStackSize + KHeapSizeMax + 0xFFFFFu) & ~0xFFFFFu;	// 1 MiB-rounded
+	rh.iKernelLimit = (kernData + svRounded + KInitStackSize + heapMax + 0xFFFFFu) & ~0xFFFFFu;	// 1 MiB-rounded
 	rh.iTotalSvDataSize = svData;
 	rh.iPrimaryFile = REC_LIN(iPrimaryEntry);
 	rh.iVariantFile = REC_LIN(iVariantEntry);
@@ -657,7 +666,7 @@ extern "C" void kmain(TUint32 aMultibootInfo)
 	k.iBssSize = svData - SYMVAL(__data_size);
 	k.iTotalDataSize = svData;
 	k.iDataBssLinearBase = kernData;
-	k.iHeapSizeMin = heap;  k.iHeapSizeMax = KHeapSizeMax;  k.iStackSize = KInitStackSize;
+	k.iHeapSizeMin = heap;  k.iHeapSizeMax = heapMax;  k.iStackSize = KInitStackSize;
 	k.iFlags = KRomImageFlagPrimary;
 	k.iPriority = EPrioritySupervisor;
 	k.iS.iCaps[0] = 0xFFFFFFFFu;  k.iS.iCaps[1] = 0xFFFFFFFFu;

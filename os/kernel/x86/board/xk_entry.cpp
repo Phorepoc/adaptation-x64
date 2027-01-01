@@ -98,6 +98,21 @@ static TUint64	Gdt[5+2*KMaxCpus];		// 5 fixed descriptors, then one 16-byte TSS 
 static SX64Tss	TssAll[KMaxCpus];
 static SX64Gate	Idt[256];
 
+// A non-maskable interrupt, a double fault and a machine check do not run on the stack they interrupt: that stack may be the reason. Without
+// a stack of its own the double fault of a used-up kernel stack (its guard page, mmu.cpp) has nowhere to put its frame, and the processor
+// restarts the computer without a word. Each processor has three, IST entries 1 to 3 of its TSS. The boot processor's are here, the others'
+// come from the kernel heap (NKern::BootAP).
+const TInt KTrapStackSize = 0x2000, KTrapStacks = 3;
+static TUint8 BootTrapStacks[KTrapStacks*KTrapStackSize] __attribute__((aligned(16)));
+static TUint8* TrapStacks[KMaxCpus] = { BootTrapStacks };
+static inline TInt TrapStackOf(TInt aVector)	{ return aVector==2 ? 1 : aVector==8 ? 2 : aVector==18 ? 3 : 0; }
+TInt X64_AllocTrapStacks(TInt aCpu)
+	{
+	if (!TrapStacks[aCpu])
+		TrapStacks[aCpu] = (TUint8*)Kern::Alloc(KTrapStacks*KTrapStackSize);
+	return TrapStacks[aCpu] ? KErrNone : KErrNoMemory;
+	}
+
 // Called once per CPU (the boot CPU from _E32Startup, each AP from X64_ApEntry): GDT and IDT are
 // shared, the TSS (RSP0 = "this CPU's current thread's supervisor stack") is per CPU.
 void X64_InstallDescriptorTables(TInt aCpu, TLinAddr aKernelStackTop)
@@ -113,12 +128,15 @@ void X64_InstallDescriptorTables(TInt aCpu, TLinAddr aKernelStackTop)
 	Gdt[6+2*aCpu] = tb >> 32;
 	Tss.iRsp[0] = aKernelStackTop;
 	Tss.iIoMapBase = sizeof(SX64Tss);
+	for (TInt i=0; i<KTrapStacks; ++i)
+		Tss.iIst[i] = ((TUint64)(TLinAddr)TrapStacks[aCpu] + (i+1)*KTrapStackSize) & ~(TUint64)0xF;
 
 	for (TInt i=0; i<256; ++i)
 		{
 		TUint64 h = (TUint64)xk_vector_table[i];				// ABI-neutral: the high dword is 0 under x32
 		Idt[i].iOffLow = (TUint16)h;  Idt[i].iOffMid = (TUint16)(h>>16);  Idt[i].iOffHigh = (TUint32)(h>>32);
 		Idt[i].iSel = KSelKernCode;
+		Idt[i].iIst = (TUint8)TrapStackOf(i);
 		Idt[i].iType = (i==0x20 || i==0x21) ? 0xEE : 0x8E;			// interrupt gate; the two exec gates are DPL3
 		}
 
@@ -132,6 +150,12 @@ void X64_InstallDescriptorTables(TInt aCpu, TLinAddr aKernelStackTop)
 		"xor eax, eax\n" "mov fs, eax\n" "mov gs, eax\n"
 		"ltr %w2\n"
 		: : "r"(&g), "r"(&d), "r"((TUint32)(KSelTss + 16*aCpu)) : "rax", "memory");
+
+	// Machine checks are reported from here on; with CR4.MCE off a memory error shuts the processor down. (CPUID leaf 1: bit 7)
+	TUint32 leaf = 1, ebx, ecx, features;
+	__asm__ __volatile__("cpuid" : "+a"(leaf), "=b"(ebx), "=c"(ecx), "=d"(features));
+	if (features & (1u<<7))
+		__asm__ __volatile__("mov rax, cr4\n or rax, 0x40\n mov cr4, rax" : : : "rax");
 
 	// Memory types: entry 1 of the PAT (a page table entry with PWT alone) means write combining instead of write through, which
 	// nothing here uses; the others keep their reset values (0 write back, 2 uncached, 3 strongly uncached). Every x86-64
@@ -215,13 +239,32 @@ extern "C" void X64_EarlyTrap(SX64TrapFrame* aFrame)
 	Line("rcx   ", aFrame->iRcx);     Line("rdx   ", aFrame->iRdx);
 	Line("rdi   ", aFrame->iRdi);     Line("rsi   ", aFrame->iRsi);
 	Line("rbp   ", aFrame->iRbp);
-	// bounded stack peek: return addresses in the image help place the fault
+	if (aFrame->iVector == 18)
+		{		// what the processor noted about the machine check: the banks whose status is valid
+		TUint32 lo, hi;
+		__asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0x179u));
+		for (TUint32 i=0, n=lo&0xFF; i<n && i<32; ++i)
+			{
+			__asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0x401u+4*i));
+			if (!(hi & 0x80000000u))
+				continue;
+			Line("bank  ", i);  Line("status", (TUint64)hi<<32 | lo);
+			if (hi & (1u<<26))					// it has an address
+				{
+				__asm__ __volatile__("rdmsr" : "=a"(lo), "=d"(hi) : "c"(0x402u+4*i));
+				Line("addr  ", (TUint64)hi<<32 | lo);
+				}
+			}
+		}
+	// bounded stack peek: return addresses in the image help place the fault (no further than the end of the page, which is mapped)
+	extern char __code_base[], __utext_base[];				// ekern.lds: the kernel's text
 	Put("  [ekern] stack:");
-	TUint64* s = (TUint64*)(TLinAddr)aFrame->iRsp;
-	// (supervisor stacks live from KKernelSectionBase up; only words that look like ROM code are shown)
-	for (TInt i=0; i<96 && (TLinAddr)s >= 0xA0000000u; ++i, ++s)
-		if ((*s>>32)==0 && (TUint32)*s >= 0x80000000u && (TUint32)*s < 0x80400000u)
-			{ Put(" "); PutHex64(*s); }
+	const TUint64* s = (const TUint64*)(TLinAddr)(aFrame->iRsp & ~(TUint64)7);
+	if (aFrame->iVector != 8 && (TLinAddr)s >= 0xA0000000u)
+		do	{
+			if (*s >= (TUint64)(TLinAddr)__code_base && *s < (TUint64)(TLinAddr)__utext_base)
+				{ Put(" "); PutHex64(*s); }
+			} while (((TLinAddr)++s & 0xFFF) != 0);
 	Put("\n");
 	for (;;) { __asm__ __volatile__("cli; hlt"); }
 	}

@@ -20,6 +20,7 @@ extern TSubScheduler* SubSchedulerLookupTable[256];
 }
 extern TUint8 X64_CpuOfApic[256];												// xk_entry.cpp
 void X64_InstallDescriptorTables(TInt aCpu, TLinAddr aKernelStackTop);
+TInt X64_AllocTrapStacks(TInt aCpu);
 void X64_EnableFpu();
 extern "C" TUint32 X64_LapicCountsPerMs();									// xk_irq.cpp
 
@@ -75,6 +76,8 @@ TInt NKern::BootAP(volatile SAPBootInfo* aInfo)
 	Kern::Printf("[smp] BootAP: cpu %d, APIC id %d, initial stack %08x+%x", cpu, apic, aInfo->iInitStackBase, aInfo->iInitStackSize);
 	if (cpu >= KMaxCpus || cpu >= KX64MaxBootCpus)
 		return KErrNotSupported;
+	if (X64_AllocTrapStacks(cpu) != KErrNone)
+		return KErrNoMemory;
 	X64_LapicCountsPerMs();					// calibrate now: the AP starts its tick (Init2AP) before our Init3 runs
 
 	// This CPU's long-mode root (xboot.cpp made every root a copy of the kernel's address space).

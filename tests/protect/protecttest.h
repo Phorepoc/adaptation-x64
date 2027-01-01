@@ -22,7 +22,8 @@ enum TProtectControl
 	EProtectSetCr0Wp,							// a1 = 0 or 1, every processor
 	EProtectSetCr4,								// a1 = the bits to set, a2 = the bits to clear, every processor
 	EProtectPin,								// this thread runs on processor a1 from now on (-1 = on any)
-	EProtectOverflow							// uses up the kernel stack of this thread; does not come back
+	EProtectOverflow,							// uses up the kernel stack of this thread; does not come back
+	EProtectTrap								// a1 = 2 (non-maskable interrupt) or 18 (machine check), as an INT instruction; does not come back
 	};
 
 #ifndef __KERNEL_MODE__

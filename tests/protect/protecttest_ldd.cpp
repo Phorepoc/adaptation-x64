@@ -101,6 +101,10 @@ TInt DProtectChannel::Request(TInt aReqNo, TAny* a1, TAny* a2)
 	case EProtectOverflow:
 		Kern::Printf("[ptest] the kernel stack of this thread overflows now");
 		return Deep(1000);
+	case EProtectTrap:
+		Kern::Printf("[ptest] exception %d now", (TInt)(TLinAddr)a1);
+		if ((TLinAddr)a1 == 2) __asm__ __volatile__("int 2"); else __asm__ __volatile__("int 18");
+		return KErrNone;
 		}
 	return KErrNotSupported;
 	}

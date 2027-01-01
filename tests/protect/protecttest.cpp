@@ -10,6 +10,9 @@
 #include <hal.h>
 #include "protecttest.h"
 
+#ifndef PROTECT_DIE
+#define PROTECT_DIE 0						// after the checks: 1 = a kernel stack overflows, 2 = a non-maskable interrupt, 18 = a machine check
+#endif
 static TInt Passes, Fails;
 static RProtectTest Dev;
 
@@ -215,6 +218,12 @@ TInt E32Main()
 	RDebug::Printf("[ptest] driver: %d", r);
 	if (r == KErrNone)
 		Protection();
+	if (PROTECT_DIE)
+		{
+		User::After(1500000);				// (what was printed so far reaches the log)
+		r = PROTECT_DIE == 1 ? Dev.Control(EProtectOverflow) : Dev.Control(EProtectTrap, (TAny*)PROTECT_DIE);
+		RDebug::Printf("[ptest] still alive: %d", r);
+		}
 	const TUint t0 = User::NTickCount(); const TUint64 x = Tsc();
 	User::After(500000);
 	const TUint64 y = Tsc(); const TUint t1 = User::NTickCount();

@@ -304,6 +304,39 @@ static TBool RomRead(SX64TrapFrame* aFrame, TUint aVec)
 	return ETrue;
 	}
 
+// A double fault: nearly always a kernel stack that is used up, its guard page took the frame of a page fault. Runs on a stack of its own
+// (xk_entry.cpp). Names the thread and shows the return addresses at the deep end of its stack; then the kernel's ordinary report.
+void KPrintf(const char* aFmt, ...);						// xk_entry.cpp: straight to the line, no lock
+void X64SerialSync();										// xk_serial.cpp: what still waits for the port goes out first
+extern "C" void X64_CrashWho(NThreadBase* aN);				// xk_threaddump.cpp
+static void DoubleFault(SX64TrapFrame* aFrame, NThreadBase* aT)
+	{
+	extern char __code_base[] __attribute__((weak)), __utext_base[] __attribute__((weak));
+	TUint64 cr2;
+	__asm__ __volatile__("mov %0, cr2" : "=r"(cr2));
+	X64SerialSync();
+	const TLinAddr base = (TLinAddr)aT->iStackBase, top = base + aT->iStackSize;
+	const TBool usedUp = cr2 < base && cr2 + 0x1000 >= base;
+	KPrintf("DOUBLE FAULT in thread %08lx: %s", (unsigned long)(TLinAddr)aT, usedUp ? "its kernel stack is used up" : "not its stack");
+	KPrintf("  rip %08lx rsp %08lx cr2 %08lx, stack %08lx..%08lx", (unsigned long)aFrame->iRip, (unsigned long)aFrame->iRsp, (unsigned long)cr2,
+			(unsigned long)base, (unsigned long)top);
+	TInt shown = 0;
+	for (TLinAddr a = Max((TLinAddr)aFrame->iRsp & ~(TLinAddr)7, base); (usedUp || aFrame->iRsp >= base) && a < top && shown < 16; a += 8)
+		{
+		const TLinAddr w = *(const TLinAddr*)a;
+		if ((w >= (TLinAddr)__code_base && w < (TLinAddr)__utext_base) || w - (TLinAddr)aFrame->iRip + 0x8000 < 0x10000)	// (the second: a driver)
+			KPrintf("  from %08lx", (unsigned long)w), ++shown;
+		}
+	TX86ExcInfo info;
+	memclr(&info, sizeof(info));
+	info.iExcId = 8;  info.iExcErrorCode = (TInt)aFrame->iError;  info.iFaultAddress = (TX86Reg)cr2;
+	info.iEip = (TX86Reg)aFrame->iRip;  info.iCs = (TX86Reg)aFrame->iCs;  info.iEflags = (TX86Reg)aFrame->iRflags;
+	info.iEsp = info.iEsp3 = (TX86Reg)aFrame->iRsp;  info.iSs = info.iSs3 = 0x10;
+	info.iEax = (TUint32)aFrame->iRax;  info.iEcx = (TUint32)aFrame->iRcx;  info.iEdx = (TUint32)aFrame->iRdx;  info.iEbx = (TUint32)aFrame->iRbx;
+	info.iEsi = (TUint32)aFrame->iRsi;  info.iEdi = (TUint32)aFrame->iRdi;  info.iEbp = (TUint32)aFrame->iRbp;
+	Exc::Fault(&info);
+	}
+
 static void HandleException(SX64TrapFrame* aFrame)
 	{
 	const TUint vec = (TUint)aFrame->iVector;
@@ -315,6 +348,8 @@ static void HandleException(SX64TrapFrame* aFrame)
 		return;
 #endif
 	TSubScheduler& ss = SubScheduler();
+	if (vec==8 && K::TheNullThread && ss.iCurrentThread)
+		DoubleFault(aFrame, ss.iCurrentThread);
 	if (vec==2 || vec==8 || vec==18 || !K::TheNullThread || !ss.iCurrentThread
 			|| ss.iSSX.iIrqNestCount >= 0 || ss.iKernLockCount != 0)
 		X64_EarlyTrap(aFrame);

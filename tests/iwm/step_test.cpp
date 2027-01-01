@@ -117,9 +117,10 @@ int main()
 	memset(&m, 0, sizeof(m));
 	m.t.iFrameType = KProbeRequestTemplate;
 	m.t.iLength = 30;
-	m.t.iTemplateData[0] = 0x40;
-	m.t.iTemplateData[26] = 1;
-	m.t.iTemplateData[27] = 2;
+	TUint8* const t = (TUint8*)&m + __builtin_offsetof(StemplateFrame, iTemplateData);	// (declared with one byte)
+	t[0] = 0x40;
+	t[26] = 1;
+	t[27] = 2;
 	wha->WriteMib(KMibTemplateFrame, sizeof(m), &m, EFalse);
 	SbeaconLostCount lost = { 10 };
 	check(wha->WriteMib(KMibBeaconLostCount, sizeof(lost), &lost, EFalse) == KSuccess, "WriteMib");

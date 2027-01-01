@@ -24,6 +24,8 @@ for s in "$HERE/phe_iwm.c" "$HERE/phe_iwm_bsd.c" "$HERE/phe_iwm_80211.c" "$HERE/
 	o="$O/$(basename "${s%.c}").o"; "$GCC" "${F[@]}" -c "$s" -o "$o"; objs+=("$o")
 done
 "$LD" -m elf_x86_64 -r -o "$O/iwm_bsd.o" "${objs[@]}"
+# the USB stack has functions of the same BSD names: only phe_iwm_* are seen from outside
+"${OBJCOPY:-objcopy}" --wildcard --keep-global-symbol='phe_iwm_*' "$O/iwm_bsd.o"
 # nothing may be left that the kernel does not have: only the board's functions and the C library's memory functions
 nm -u "$O/iwm_bsd.o" | awk '{print $2}' | grep -v '^phe_iwm_\|^mem\(cpy\|move\|set\|cmp\)$\|^strlen$' > "$O/open.txt" && { echo "build_iwm.sh: open names:" $(cat "$O/open.txt"); exit 1; }
 echo "iwm: $O/iwm_bsd.o"

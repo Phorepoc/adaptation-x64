@@ -6,8 +6,12 @@
 #ifndef PHE_IWM_H
 #define PHE_IWM_H
 
-#include <stddef.h>
-#include <stdint.h>
+/* the kernel's sources have no <stdint.h> */
+typedef __SIZE_TYPE__ size_t;
+typedef __UINT8_TYPE__ uint8_t;
+typedef __UINT16_TYPE__ uint16_t;
+typedef __UINT32_TYPE__ uint32_t;
+typedef __UINT64_TYPE__ uint64_t;
 
 #ifdef __cplusplus
 extern "C" {

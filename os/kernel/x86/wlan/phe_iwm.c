@@ -193,9 +193,9 @@ phe_iwm_status(struct phe_iwm_status *s)
 		s->minor = a.ucode_minor;
 	}
 	s->alive_us = gAliveUs;
-	s->band5 = gSc->sc_nvm.sku_cap_band_52GHz_enable;
-	s->ht = gSc->sc_nvm.sku_cap_11n_enable;
-	s->vht = gSc->sc_nvm.sku_cap_11ac_enable;
+	s->band5 = !!gSc->sc_nvm.sku_cap_band_52GHz_enable;
+	s->ht = !!gSc->sc_nvm.sku_cap_11n_enable;
+	s->vht = !!gSc->sc_nvm.sku_cap_11ac_enable;
 	s->tx_ant = iwm_fw_valid_tx_ant(gSc);
 	s->rx_ant = iwm_fw_valid_rx_ant(gSc);
 	s->scanning = (gSc->sc_flags & IWM_FLAG_SCANNING) != 0;

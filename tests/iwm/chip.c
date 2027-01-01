@@ -559,10 +559,20 @@ chip_file(size_t *size)
 }
 #else
 /* --- the board */
-void phe_iwm_puts(const char *s) { fputs(s, stdout); }
+static int broken;						/* the driver has said that it is */
+void phe_iwm_puts(const char *s) { fputs(s, stdout); if (strstr(s, "stopped for good") != NULL) broken = 1; }
 uint64_t phe_iwm_time_us(void) { return now; }
 void phe_iwm_delay_us(unsigned int us) { now += us; }
-void phe_iwm_wait_us(unsigned int us) { now += us / 4 + 1; chip_work(); }
+void
+phe_iwm_wait_us(unsigned int us)
+{
+	if (broken && ++broken > 10) {				/* phe_iwm_panic() waits for ever when it cannot leave */
+		printf("FAIL: the thread does not come out of a broken driver\n");
+		exit(1);
+	}
+	now += us / 4 + 1;
+	chip_work();
+}
 uint32_t phe_iwm_pci_read(int reg) { return reg == 4 ? 0x00100006 : reg == 0x34 ? 0x40 : reg == 0x40 ? 0x10 : 0; }
 void phe_iwm_pci_write(int reg, uint32_t v) {}
 void *phe_iwm_heap_alloc(size_t n) { chip_heap_blocks++; return calloc(1, n); }

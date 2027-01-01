@@ -30,8 +30,8 @@ static void Compare(const char* aWhat, const TClockSample& a, const TClockSample
 	const TUint64 tsc = b.iTsc - a.iTsc;
 	TInt rtc = (TInt)(b.iRtc - a.iRtc); if (rtc < 0) rtc += 43200;
 	if (aRtc)
-		RDebug::Printf("[clock] %s: real-time clock %d s, kernel %d ms, error %d ms, counter %d kHz, system management interrupts %d", aWhat, rtc, ticks, ticks - rtc * 1000,
-			rtc ? (TInt)(tsc / rtc / 1000) : 0, (TInt)Msr(0x34));
+		RDebug::Printf("[clock] %s: real-time clock %d s, kernel %d ms, error %d ms, counter %d kHz, counter %d per kernel ms, system management interrupts %d", aWhat, rtc, ticks, ticks - rtc * 1000,
+			rtc ? (TInt)(tsc / rtc / 1000) : 0, ticks ? (TInt)(tsc / ticks) : 0, (TInt)Msr(0x34));
 	else
 		RDebug::Printf("[clock] %s: kernel %d ms, PM timer %d us, counter %d per kernel ms", aWhat, ticks, (TInt)pmUs, ticks ? (TInt)(tsc / ticks) : 0);
 	}
@@ -68,6 +68,28 @@ static void Speed(const char* aWhat, TInt aThreads, TInt aSeconds)
 		(TUint32)Msr(0x198), (TUint32)Msr(0x64F));
 	Stop = ETrue;
 	for (TInt i = 0; i < aThreads; ++i) { TRequestStatus q; t[i].Logon(q); User::WaitForRequest(q); t[i].Close(); }
+	}
+
+// one register on all processors; how many took it
+static TInt SetMsr(TUint32 aMsr, TUint64 aValue)
+	{
+	TInt n = 0;
+	for (TInt i = 0; i < 4; ++i)
+		{
+		TClockMsr m = { i, aMsr, aValue };
+		if (Dev.Control(EClockWrite, &m) == KErrNone) ++n;
+		}
+	return n;
+	}
+
+static void Speeds(const char* aHow)
+	{
+	RDebug::Printf("[speed] ---- %s: asked %08x, HWP asked %08x", aHow, (TUint32)Msr(0x199), (TUint32)Msr(0x774));
+	Speed("asleep", 0, 5);
+	Speed("one busy", 1, 8);
+	Speed("four busy", 4, 5);
+	Speed("four busy, later", 4, 25);		// (the power limits average over up to 28 s)
+	User::After(4000000);					// cool down
 	}
 
 static void Registers()
@@ -112,9 +134,28 @@ TInt E32Main()
 	b = Now(ETrue); Compare("short waits", a, b, ETrue);
 	Compare("all", begin, b, ETrue);
 	Registers();
-	Speed("asleep", 0, 5);
-	Speed("one busy", 1, 5);
-	Speed("four busy", 4, 10);
+	Speeds("as the firmware left it");
+	const TUint64 was = Msr(0x199);
+	const TUint top = (TUint)Msr(0x1AD) & 0xFF;		// the highest ratio of one core
+	if (top)
+		{
+		RDebug::Printf("[speed] ratio %d asked on %d processors", top, SetMsr(0x199, top << 8));
+		Speeds("the highest ratio asked");
+		SetMsr(0x199, was);
+		}
+	TUint32 ca, cb, cc, cd;
+	__asm__ __volatile__("cpuid" : "=a"(ca), "=b"(cb), "=c"(cc), "=d"(cd) : "a"(6), "c"(0));
+	RDebug::Printf("[speed] CPUID 6: %08x %08x %08x", ca, cb, cc);
+	if (ca & (1u << 7))						// HWP: the processor chooses by itself (on until the next restart)
+		{
+		RDebug::Printf("[speed] HWP on, %d processors, range %08x", SetMsr(0x770, 1), (TUint32)Msr(0x771));
+		const TUint32 range = (TUint32)Msr(0x771);
+		const TUint32 want = (range >> 24) | (range & 0xFF) << 8;		// lowest .. highest, no wish
+		SetMsr(0x774, want | 0x80000000u);								// energy preference 80h: balanced
+		Speeds("HWP, balanced");
+		SetMsr(0x774, want);											// 0: speed
+		Speeds("HWP, for speed");
+		}
 	RDebug::Printf("[clock] DONE");
 	User::After(1500000);
 	if (CLOCK_RESTART) Dev.Control(EClockRestart);

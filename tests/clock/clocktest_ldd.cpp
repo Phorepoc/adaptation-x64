@@ -37,8 +37,10 @@ static void Sample(TClockSample& a, TBool aEdge)
 	a.iPmMask = (w & (1u << 16)) ? 0xFFFFFFFFu : 0xFFFFFFu;
 	if (aEdge)
 		{
-		const TUint8 s = Cmos(0);
-		for (TInt i = 0; i < 3000000 && Cmos(0) == s; ++i) {}
+		// the end of an update (register A, bit 7): while it runs the registers of a real chipset read FFh
+		TInt i;
+		for (i = 0; i < 3000000 && !(Cmos(10) & 0x80); ++i) {}
+		for (i = 0; i < 3000000 && (Cmos(10) & 0x80); ++i) {}
 		}
 	const TInt irq = NKern::DisableAllInterrupts();
 	TUint32 l, h;

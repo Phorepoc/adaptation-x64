@@ -645,7 +645,7 @@ TInt DMemModelThread::Alias(TLinAddr aAddr, DMemModelProcess* aProcess, TInt aSi
 		}
 
 	// Now we have the os asid check access to kernel memory.
-	if(aAddr >= KUserMemoryLimit && osAsid != (TUint)KKernelOsAsid)
+	if(aAddr >= KUserMemoryLimit && !IsLargeAddress(aAddr) && osAsid != (TUint)KKernelOsAsid)
 		{
 		NKern::ThreadEnterCS();
 		MmuLock::Unlock();
@@ -658,7 +658,7 @@ TInt DMemModelThread::Alias(TLinAddr aAddr, DMemModelProcess* aProcess, TInt aSi
 		}
 
 	// Now we know all accesses to global memory are safe so check if aAddr is global.
-	if(aAddr >= KGlobalMemoryBase)
+	if(aAddr >= KGlobalMemoryBase && !IsLargeAddress(aAddr))
 		{
 		// address is in global section, don't bother aliasing it...
 		if (!iAliasLinAddr)

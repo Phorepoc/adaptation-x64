@@ -13,6 +13,11 @@
 #include "x64_root.h"
 #include <u32std.h>
 #include "x64_threaddata.h"
+#if defined(__LP64__) && defined(__MEMMODEL_FLEXIBLE__)
+#include "mm.h"			// the tables of the large region come from the page table allocator
+#include "mmu.h"
+#include "mptalloc.h"
+#endif
 
 extern "C" TSubScheduler& SubScheduler();		// x64s_ncutils.cpp
 
@@ -85,6 +90,40 @@ const TUint64 KX64PdptEntryFlags = 0x07;	// present | write | user: permissions 
 
 SX64CpuSpace X64_CpuSpace[KMaxCpus];
 
+#ifdef __LP64__
+// The large region of a program (KUserLargeBase, mmboot.h) is entry 1 of the PML4: one PDPT for each address space, made and freed with it,
+// so that a page directory added later (BoardSetLargeDirectory) is there at once on every CPU that runs the program.
+static struct SX64LargeRoot { TUint64* iPdpt; TPhysAddr iPhys; } X64_LargeRoot[KNumOsAsids];
+
+TInt BoardNewLargeRoot(TInt aOsAsid)
+	{
+	::PageTables.Lock();
+	TPte* pt = ::PageTables.Alloc(EFalse);		// all entries clear
+	X64_LargeRoot[aOsAsid].iPhys = pt ? Mmu::PageTablePhysAddr(pt) : 0;
+	X64_LargeRoot[aOsAsid].iPdpt = (TUint64*)pt;
+	::PageTables.Unlock();
+	return pt ? KErrNone : KErrNoMemory;
+	}
+
+void BoardDeleteLargeRoot(TInt aOsAsid)			// no CPU has the address space loaded any more
+	{
+	TPte* pt = (TPte*)X64_LargeRoot[aOsAsid].iPdpt;
+	if (!pt)
+		return;
+	X64_LargeRoot[aOsAsid].iPdpt = 0;
+	X64_LargeRoot[aOsAsid].iPhys = 0;
+	::PageTables.Lock();
+	::PageTables.Free(pt);
+	::PageTables.Unlock();
+	}
+
+void BoardSetLargeDirectory(TInt aOsAsid, TUint aIndex, TPhysAddr aPd)
+	{
+	X64_LargeRoot[aOsAsid].iPdpt[aIndex] = aPd ? (TUint64)aPd | KX64PdptEntryFlags : 0;
+	__e32_memory_barrier();
+	}
+#endif
+
 static inline void X64_LoadAddressSpace(TPhysAddr aLocalPd, TInt aOsAsid)
 	{
 	const TInt cpu = NKern::CurrentCpu();
@@ -96,6 +135,8 @@ static inline void X64_LoadAddressSpace(TPhysAddr aLocalPd, TInt aOsAsid)
 	// x86-64 LP64: the user window starts at 4 GB (KUserWindowBase), so the local half is
 	// PDPT[4],[5] of this CPU's PML4[0] PDPT; [6],[7] = the shared global PD pages, the kernel window = PML4[511]
 	const TInt KLocal = (TInt)(KUserWindowBase >> 30);
+	const TPhysAddr large = X64_LargeRoot[aOsAsid].iPhys;
+	(r.iPdpt - 512)[KUserLargeBase >> 39] = large ? (TUint64)large | KX64PdptEntryFlags : 0;	// the PML4 is the page before (x64_root.h)
 #else
 	const TInt KLocal = 0;
 #endif

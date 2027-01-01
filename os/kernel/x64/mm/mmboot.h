@@ -75,6 +75,19 @@ const TLinAddr KRomLinearBase			=__U(0x80000000u);
 /** Everything below here has user access permissions, everything above is supervisor only. */
 const TLinAddr KUserMemoryLimit			=__U(0xC0000000u);	// PHOREPOC x64: was 0x90000000; 1 GB: the x86-parity phone ROM + its ROM v64 area is 523 MB. Before: the ROM window (0x80000000..) is now 512 MB, so a ROM with both shells + WebKit (270 MB) fits
 
+/** Each program's own large region, for what does not fit below KGlobalMemoryBase (PML4 entry 1): local data like
+    KUserLocalDataBase..KUserLocalDataEnd. Its page directories are made on demand (mpdalloc.cpp). */
+const TLinAddr KUserLargeBase			=0x8000000000ul;
+const TLinAddr KUserLargeEnd			=0x10000000000ul;
+
+/** True for an address in the large region of a program: user memory, and its own like KUserLocalDataBase..KUserLocalDataEnd. */
+inline TBool IsLargeAddress(TLinAddr aAddr)
+	{ return aAddr-KUserLargeBase < KUserLargeEnd-KUserLargeBase; }
+
+/** True if all of aAddr..aEnd (the first address after it) can be user memory. */
+inline TBool IsUserRange(TLinAddr aAddr, TLinAddr aEnd)
+	{ return aEnd>=aAddr && ((aAddr>=KUserWindowBase && aEnd<=KUserMemoryLimit) || (aAddr>=KUserLargeBase && aEnd<=KUserLargeEnd)); }
+
 const TLinAddr KKernelSectionBase		=__K(0x00000000u);	// PHOREPOC x64: was 0x90000000 (kernel heaps/stacks/chunks: 0xA0000000..0xC6000000 and 0xC8000000..0xEFFFFFFF)
 
 const TLinAddr KPrimaryIOBase			=__K(0x00000000u); // XXX This magic constant is hard coded into baseports!

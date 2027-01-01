@@ -25,10 +25,10 @@
 // x86-64 LP64: the user window is KUserWindowBase (4 GB) + the x32 range; below it is the
 // kernel's boot identity map, so the check has a floor as well
 __attribute__((weak)) TLinAddr X64_UserLimit = KUserWindowBase + 0xC0000000u;
-#define X64_USER_FLOOR(s)	((s) < KUserWindowBase)
+#define X64_USER_RANGE(s, e)	(IsUserRange(s, e) && ((e) <= X64_UserLimit || (s) >= KUserLargeBase))
 #else
 __attribute__((weak)) TLinAddr X64_UserLimit = 0xC0000000u;
-#define X64_USER_FLOOR(s)	0
+#define X64_USER_RANGE(s, e)	((e) >= (s) && (e) <= X64_UserLimit)
 #endif
 
 // "Previous mode": did the current exec call come from ring 3? (IA-32 kept the caller's
@@ -60,7 +60,7 @@ static inline void UserCheck(const TAny* aAddr, TInt aLength)
 	TLinAddr e = s + (TUint)aLength;
 	if (aLength == 0)
 		return;		// nothing is touched (arm64 CloseCreatedHeap copies 0 handles from a NULL list)
-	if (aLength<0 || e<s || e>X64_UserLimit || X64_USER_FLOOR(s))
+	if (aLength<0 || !X64_USER_RANGE(s, e))
 		X64_UserRangeFault(s);
 	}
 
@@ -111,7 +111,7 @@ static TAny* SafeCopy(TAny* aDest, const TAny* aSrc, TInt aSize, const TAny* aBl
 static inline TBool UserRangeBad(const TAny* aAddr, TInt aSize)
 	{
 	TLinAddr s = (TLinAddr)aAddr, e = s + (TUint)aSize;
-	return (aSize<0 || e<s || e>X64_UserLimit || X64_USER_FLOOR(s));
+	return (aSize<0 || !X64_USER_RANGE(s, e));
 	}
 
 TAny* K::USafeRead(const TAny* aSrc, TAny* aDest, TInt aSize)

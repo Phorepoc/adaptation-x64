@@ -121,6 +121,8 @@ FORCE_INLINE TPde* Mmu::PageDirectoryEntry(TInt aOsAsid, TLinAddr aAddress)
 	// (KLp64KernelVaBase) in the kernel PD after the KNumOsAsids user PDs, a user address by its user-window offset
 	if (aAddress >= (TLinAddr)KLp64KernelVaBase)
 		return PageDirectory(KNumOsAsids) + ((aAddress-(TLinAddr)KLp64KernelVaBase)>>KChunkShift);
+	if (aAddress-KUserLargeBase < KUserLargeEnd-KUserLargeBase)
+		return LargePageDirectoryEntry(aOsAsid,aAddress);
 	return PageDirectory(aOsAsid) + ((aAddress-KUserWindowBase)>>KChunkShift);
 	}
 

@@ -130,7 +130,20 @@ extern "C" void shim_log(const char* aFmt, ...)
 	__builtin_va_start(a, aFmt);
 	phe_iwm_vsnprintf(line, sizeof(line), aFmt, a);
 	__builtin_va_end(a);
-	Kern::Printf("%s", line);
+	// a line of Kern::Printf() holds 256 characters, one more is a panic
+	static const TInt KPart = 200;
+	TInt n = 0;
+	while (line[n])
+		++n;
+	for (TInt i = 0; i == 0 || i < n; i += KPart)
+		{
+		const char c = i + KPart < n ? line[i + KPart] : 0;
+		if (c)
+			line[i + KPart] = 0;
+		Kern::Printf("%s%s", i ? "... " : "", line + i);
+		if (c)
+			line[i + KPart] = c;
+		}
 	}
 
 extern "C" uint64_t phe_iwm_time_us(void)

@@ -507,6 +507,16 @@ static void Preprocess(TUintPtr* aArgs, TUint32 aFlags)
 volatile TUint32 X64_ExecCount[2];
 			// diagnostics: fast / slow execs taken
 
+// The number of a kernel call comes from the program. The processor may run ahead of the check against the count and load a "function" from
+// beyond the table with a number the program chose (Spectre variant 1); so the number is made 0 there by arithmetic, which it cannot skip.
+// Basis: Intel SDM vol. 2 (CMP, SBB). Both tables have an entry 0.
+static inline __attribute__((always_inline)) TUint CheckedIndex(TUint aIndex, TUint aCount)
+	{
+	TUint32 mask;
+	__asm__ __volatile__("cmp %1, %2\n sbb %0, %0" : "=&r"(mask) : "r"(aIndex), "r"(aCount) : "cc");		// all ones below the count, else 0
+	return aIndex & mask;
+	}
+
 static void FastExec(SX64TrapFrame* aFrame)
 	{
 	++X64_ExecCount[0];
@@ -528,7 +538,7 @@ static void FastExec(SX64TrapFrame* aFrame)
 		return;
 		}
 	// fast execs run with interrupts off; entry n lives at word n of the table (word 0 = count)
-	TX64ExecFn f = (TX64ExecFn)((const TLinAddr*)tbl)[n];
+	TX64ExecFn f = (TX64ExecFn)((const TLinAddr*)tbl)[CheckedIndex(n, tbl->iFastExecCount)];
 	aFrame->iRax = (TUint64)(*f)((TUintPtr)aFrame->iRcx, 0, 0, 0);
 	}
 
@@ -538,13 +548,15 @@ static void SlowExec(SX64TrapFrame* aFrame)
 	NThreadBase* t = SubScheduler().iCurrentThread;
 	__asm__ __volatile__("sti");
 	const SSlowExecEntry* tbl = t->iSlowExecTable;				// [-3] count, [-2] invalid, [-1] preprocess: pointer-sized words (LP64)
-	const TUint n = (TUint32)aFrame->iRax;
-	if (n >= (TUint)((const TLinAddr*)tbl)[-3])
+	TUint n = (TUint32)aFrame->iRax;
+	const TUint count = (TUint)((const TLinAddr*)tbl)[-3];
+	if (n >= count)
 		{
 		(*(void (*)())((const TLinAddr*)tbl)[-2])();
 		__asm__ __volatile__("cli");
 		return;
 		}
+	n = CheckedIndex(n, count);
 	const TUint32 flags = tbl[n].iFlags;
 	TUintPtr a[4] = { (TUintPtr)aFrame->iRcx, (TUintPtr)aFrame->iRdx, (TUintPtr)aFrame->iRbx, (TUintPtr)aFrame->iRsi };
 	TUintPtr extra[8];			// LP64: the extra-argument block is TUintPtr words (arm64, F65)

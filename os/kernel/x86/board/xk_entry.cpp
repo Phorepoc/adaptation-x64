@@ -476,6 +476,7 @@ void X64StartSound();				// xk_sound.cpp: AC'97 or HD Audio
 void X64StartVmwSvga();				// xk_vmwsvga.cpp: read-only VMware SVGA II / SVGA3D capability probe (vm-gpu-options.md S0)
 void X64StartGraphicsResource();	// xk_sgresource.cpp: the sg extension (RSgImage; its LDD is the built-in sgdevice.ldd)
 void X64ArmThreadDump();			// xk_threaddump.cpp: make_ekern.sh DUMP=<s>
+void X64ProtectKernel();			// xk_protect.cpp: read-only and kernel-only pages, SMEP
 void X64StartPower();				// xk_power.cpp: power controller + handler, ACPI off / reset
 
 // Every RAM bank the boot handed over (xboot.cpp; above 4 GB too) is checked once: the last page of each is claimed
@@ -518,6 +519,7 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 	{
 	if (aReason != KModuleEntryReasonExtensionInit1)
 		return KErrNone;
+	X64ProtectKernel();
 	X64RamBankCheck();
 	X64StartPower();
 #if XK_HEADLESS >= 2
@@ -535,6 +537,7 @@ extern "C" TInt X64ExtensionEntry(TInt aReason)
 	{
 	if (aReason != KModuleEntryReasonExtensionInit1)
 		return KErrNone;
+	X64ProtectKernel();
 	X64RamBankCheck();
 	X64StartPower();					// before the drivers -- SSM off/restart need it
 	PheKLogInstall();

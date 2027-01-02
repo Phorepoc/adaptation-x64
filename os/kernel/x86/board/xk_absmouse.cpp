@@ -167,8 +167,8 @@ static const TUint32 KVmmEnable = 0x45414552, KVmmRequestAbsolute = 0x53424152, 
 
 static void Backdoor(TUint32 aCmd, TUint32 aArg, TUint32* aRegs)	// aRegs = eax, ebx, ecx, edx after
 	{
-	TUint32 a = KBdMagic, b = aArg, c = aCmd, d = KBdPort;
-	__asm__ __volatile__("in eax, dx" : "+a"(a), "+b"(b), "+c"(c), "+d"(d) : : "memory");
+	TUint32 a = KBdMagic, b = aArg, c = aCmd, d = KBdPort, s = 0, di = 0;		// (QEMU gives ESI and EDI back too, and the upper half of each is gone)
+	__asm__ __volatile__("in eax, dx" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(s), "+D"(di) : : "memory");
 	aRegs[0] = a;  aRegs[1] = b;  aRegs[2] = c;  aRegs[3] = d;
 	}
 
